@@ -7,8 +7,27 @@ import type { StoryRequest, StoryResponse } from '@/lib/story';
 /** Which stories are being written right now, so leaving and coming back doesn't ask twice. */
 const writing = new Set<string>();
 
-/** Asks the server for the next chapter of a saved story and stores it. */
+/** When the storytellers are busy, ask again by itself this many times, this far apart. */
+const BUSY_RETRIES = 1;
+const BUSY_WAIT_MS = 8_000;
+
+/** Asks the server for the next chapter, quietly asking again a couple of times if every storyteller is busy. */
 async function writeNext(story: SavedStory): Promise<string | null> {
+  let problem: string | null = null;
+  for (let attempt = 0; attempt <= BUSY_RETRIES; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, BUSY_WAIT_MS));
+    const result = await askOnce(story);
+    if (result === 'busy') {
+      problem = 'So many stories are being written right now! ✨ Tap Try again in a moment.';
+      continue;
+    }
+    return result;
+  }
+  return problem;
+}
+
+/** One request for the next chapter: null when it was saved, 'busy', or a message to show. */
+async function askOnce(story: SavedStory): Promise<string | null | 'busy'> {
   const body: StoryRequest = {
     spark: story.spark,
     kind: story.kind,
@@ -26,6 +45,7 @@ async function writeNext(story: SavedStory): Promise<string | null> {
       body: JSON.stringify(body),
     });
     const data = (await res.json().catch(() => ({}))) as Partial<StoryResponse> & { error?: string };
+    if (res.status === 429) return 'busy';
     if (!res.ok || !data.text) return data.error || `Something went wrong (error ${res.status}).`;
     const latest = getStory(story.id) ?? story;
     updateStory(story.id, {

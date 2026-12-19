@@ -43,7 +43,7 @@ App
 ```
 
 - Keys stay on the server. The app only talks to its own routes.
-- **Free models get busy**, so the server tries several in order, and asks again if a model writes something unusable. The villain's storyteller starts with different models from the hero's (GLM, then Gemma) and only uses the hero's model if every other one is busy. The app itself never shows model names.
+- **Free models get busy**, so the server tries several in order, and asks again if a model writes something unusable. If every free model fails within 45 seconds, a cheap paid **backup** (Mistral Nemo, about $0.0001 a chapter from the OpenRouter credit) writes the chapter instead; set `OPENROUTER_BACKUP_MODEL=none` to stay free-only. If even that fails, the server goes round the free models again, and the app quietly asks once more before showing a message. The villain's storyteller starts with different models from the hero's (GLM, then Gemma) and only uses the hero's model if every other one is busy. The app itself never shows model names.
 - **Every picture matches.** The first chapter also describes how the hero and world look, and that description, one shared seed and one art style go into every picture of the story.
 - **Pollinations' free tier** paints one image every 45 seconds; meanwhile the page shows "Luma is resting her paintbrush" with a countdown.
 - **The music is original.** `scripts/make-music.mjs` composes the six looping pieces in `assets/audio` from simple synthesized instruments (pads, music-box bells, plucks, a soft drum): `node scripts/make-music.mjs` rebuilds them.

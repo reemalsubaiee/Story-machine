@@ -39,21 +39,42 @@ const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
  * Set OPENROUTER_MODEL (one id, or several separated by commas) to use others.
  */
 const DEFAULT_MODELS = [
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
   'nvidia/nemotron-3.5-super-vl:free',
-  'nvidia/nemotron-3.5-lightning:free',
   'z-ai/glm-5.3:free',
   'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'prime-intellect/intellect-4:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  // Often slow to answer, so it comes last.
+  'recursive/flint-v1.1:free',
 ];
 /**
  * The villain's storyteller is a different AI from the hero's: it starts with these,
  * then falls back to the rest. Set OPENROUTER_VILLAIN_MODEL to choose others.
  */
-const VILLAIN_FIRST = ['z-ai/glm-5.3:free', 'google/gemma-4-31b-it:free'];
+const VILLAIN_FIRST = ['z-ai/glm-5.3:free', 'google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free'];
 
 /** Stop trying more models after this long, so the reader isn't left waiting forever. */
 const TOTAL_BUDGET_MS = 110_000;
-const PER_MODEL_TIMEOUT_MS = 75_000;
+const PER_MODEL_TIMEOUT_MS = 45_000;
+/** How many times to go round all the models when they are all busy. */
+const ROUNDS = 3;
+
+/**
+ * The backup: when every free model is busy or fails, a cheap paid model writes the chapter,
+ * so the story doesn't stop. About $0.0001 a chapter from the OpenRouter credit, and only used
+ * when the free ones fail. Set OPENROUTER_BACKUP_MODEL to another model, or to "none" to stay
+ * free-only.
+ */
+const DEFAULT_BACKUP_MODEL = 'mistralai/mistral-nemo';
+/** The free models get this long in all; after that the backup writes the chapter, so nobody waits too long. */
+const FREE_BUDGET_MS = 45_000;
+
+function backupModel(): string | null {
+  const chosen = (process.env.OPENROUTER_BACKUP_MODEL ?? '').trim();
+  if (chosen.toLowerCase() === 'none') return null;
+  return chosen || DEFAULT_BACKUP_MODEL;
+}
 
 /** Every picture gets the same style, so the story looks like one picture book. */
 const ART_STYLE =
@@ -217,7 +238,10 @@ async function askModel(
         messages,
         response_format: { type: 'json_schema', json_schema: { name: 'story_scene', strict: true, schema } },
         temperature: 0.9,
-        max_tokens: 4000,
+        // Thinking models (like Nemotron) can spend the whole allowance thinking and never finish
+        // the chapter: ask for a short think, and leave plenty of room for the answer.
+        reasoning: { effort: 'low' },
+        max_tokens: 8000,
       }),
     });
   } catch (e) {
@@ -227,12 +251,13 @@ async function askModel(
 
   if (res.status === 401 || res.status === 403) return { status: 502, error: 'OpenRouter rejected the key.' };
   if (res.status === 402) return { status: 502, error: 'The OpenRouter account needs credits for this model.' };
-  if (res.status === 429) return { status: 429, error: 'The free storytellers are busy right now. Wait a few seconds and try again.' };
+  if (res.status === 429) return { status: 429, error: 'So many stories are being written right now! ✨ Try again in a moment.' };
   if (!res.ok) return { status: 502, error: `The storyteller had a problem (error ${res.status}).` };
 
   try {
     const data = (await res.json()) as { choices?: { finish_reason?: string; message?: { content?: string } }[] };
     const reply = parseReply(data.choices?.[0]?.message?.content ?? '');
+    if (!reply) console.warn(`[story] ${model}: unreadable answer (finish: ${data.choices?.[0]?.finish_reason ?? 'none'})`);
     if (!reply) return { status: 502, error: "The storyteller's answer couldn't be read. Try again." };
     return { reply };
   } catch {
@@ -320,70 +345,96 @@ export async function POST(request: Request) {
       queue.unshift(model);
     }
   };
-  while (queue.length) {
-    const model = queue.shift()!;
-    const left = deadline - Date.now();
-    if (left < 5_000) break;
-    const attempt = await askModel(model, key, messages, schema, referer, AbortSignal.timeout(Math.min(left, PER_MODEL_TIMEOUT_MS)));
-    if ('status' in attempt) {
-      console.warn(`[story] ${model}: ${attempt.error}`);
-      last = attempt;
-      if (attempt.error.includes('key')) break; // a bad key won't work on any model
-      continue;
+  // Free models are often busy for a few seconds at a time. When every one of them fails, the
+  // paid backup writes the chapter; if that fails too, wait a moment and go round the free ones
+  // again (up to ROUNDS times) instead of giving up straight away.
+  const backup = backupModel();
+  let usedBackup = false;
+  const freeDeadline = Date.now() + FREE_BUDGET_MS;
+  for (let round = 1; round <= ROUNDS; round++) {
+    if (round > 1) {
+      if (backup && !usedBackup) {
+        usedBackup = true;
+        console.warn(`[story] every free model failed, asking the backup (${backup})`);
+        queue.push(backup);
+      } else {
+        if (deadline - Date.now() < 25_000) break;
+        console.warn(`[story] every model was busy, trying again (round ${round})`);
+        await new Promise((r) => setTimeout(r, 3_000 * round));
+        queue.push(...modelQueue(author));
+        retried.clear();
+      }
     }
+    while (queue.length) {
+      const model = queue.shift()!;
+      const left = deadline - Date.now();
+      // While the backup is still unused, the free models only get FREE_BUDGET_MS in all.
+      const limit = backup && !usedBackup ? Math.min(left, freeDeadline - Date.now()) : left;
+      if (limit < 5_000) {
+        queue.length = 0;
+        break;
+      }
+      const attempt = await askModel(model, key, messages, schema, referer, AbortSignal.timeout(Math.min(limit, PER_MODEL_TIMEOUT_MS)));
+      if ('status' in attempt) {
+        console.warn(`[story] ${model}: ${attempt.error}`);
+        last = attempt;
+        if (attempt.error.includes('key')) return fail(attempt.status, attempt.error); // a bad key won't work on any model
+        continue;
+      }
 
-    const reply = attempt.reply;
-    if (reply.ok === false) {
-      return fail(422, reply.reason ? `Moonbeam can't write that one: ${reply.reason}` : 'Try a different spark.');
-    }
-    // Models sometimes add markdown (*sings*, **bold**); the page shows plain prose.
-    const text = clean(reply.scene || reply.chapter || reply.text || reply.story)
-      .replace(/(\*{1,2}|_{1,2})(\S[^*_\n]*?\S|\S)\1/g, '$2')
-      .replace(/^#+\s*/gm, '');
-    // A real chapter is at least ~35 words. Sometimes a model puts the short "look"
-    // description (or nothing) where the chapter should be; ask again instead of showing that.
-    const words = text.split(/\s+/).filter(Boolean).length;
-    const lookStart = (look || clean(reply.look)).toLowerCase().slice(0, 30);
-    if (words < 35 || (lookStart.length > 10 && text.toLowerCase().startsWith(lookStart))) {
-      console.warn(`[story] ${model}: unusable chapter (${words} words), asking again`);
-      last = { status: 502, error: 'The storyteller lost its place. Try again.' };
-      tryAgain(model);
-      continue;
-    }
+      const reply = attempt.reply;
+      if (reply.ok === false) {
+        return fail(422, reply.reason ? `Moonbeam can't write that one: ${reply.reason}` : 'Try a different spark.');
+      }
+      // Models sometimes add markdown (*sings*, **bold**); the page shows plain prose.
+      const text = clean(reply.scene || reply.chapter || reply.text || reply.story)
+        .replace(/(\*{1,2}|_{1,2})(\S[^*_\n]*?\S|\S)\1/g, '$2')
+        .replace(/^#+\s*/gm, '');
+      // A real chapter is at least ~35 words. Sometimes a model puts the short "look"
+      // description (or nothing) where the chapter should be; ask again instead of showing that.
+      const words = text.split(/\s+/).filter(Boolean).length;
+      const lookStart = (look || clean(reply.look)).toLowerCase().slice(0, 30);
+      if (words < 35 || (lookStart.length > 10 && text.toLowerCase().startsWith(lookStart))) {
+        console.warn(`[story] ${model}: unusable chapter (${words} words), asking again`);
+        last = { status: 502, error: 'The storyteller lost its place. Try again.' };
+        tryAgain(model);
+        continue;
+      }
 
-    const ending = sceneNumber >= STORY_LENGTH;
-    const choices = ending
-      ? []
-      : (reply.choices ?? [])
-          // Some models number or bullet their choices ("1.", "A)", "- ", "/ "); the app adds its own letters.
-          .map((c) => clean(c, 120).replace(/^\s*(?:[-*/•]+|\(?[A-Ca-c1-3][.):]|\d+[.)])\s*/, ''))
-          .filter(Boolean)
-          .slice(0, 3);
-    if (!ending && choices.length < 2) {
-      last = { status: 502, error: 'The storyteller forgot the choices. Try again.' };
-      tryAgain(model);
-      continue;
-    }
+      const ending = sceneNumber >= STORY_LENGTH;
+      const choices = ending
+        ? []
+        : (reply.choices ?? [])
+            // Some models number or bullet their choices ("1.", "A)", "- ", "/ "); the app adds its own letters.
+            .map((c) => clean(c, 120).replace(/^\s*(?:[-*/•]+|\(?[A-Ca-c1-3][.):]|\d+[.)])\s*/, ''))
+            .filter(Boolean)
+            .slice(0, 3);
+      if (!ending && choices.length < 2) {
+        last = { status: 502, error: 'The storyteller forgot the choices. Try again.' };
+        tryAgain(model);
+        continue;
+      }
 
-    const storyLook = look || clean(reply.look, 300);
-    const illustration = clean(reply.illustration, 300) || text.slice(0, 200);
-    const said = clean(reply.mood, 20).toLowerCase();
-    const mood: Mood = ending ? 'sleepy' : (MOODS as readonly string[]).includes(said) ? (said as Mood) : 'cozy';
-    const villain = knownVillain || (author === 'villain' ? clean(reply.villain, 200) : '');
-    const result: StoryResponse = {
-      title: clean(reply.title, 80) || 'An Untold Tale',
-      text,
-      illustration,
-      imageUrl: pictureUrl(illustration, storyLook, seed),
-      choices,
-      ending,
-      author,
-      mood,
-      look: storyLook,
-      villain,
-    };
-    console.log(`[story] chapter ${sceneNumber} by ${author} (${model}), mood ${mood}`);
-    return Response.json(result);
+      const storyLook = look || clean(reply.look, 300);
+      const illustration = clean(reply.illustration, 300) || text.slice(0, 200);
+      const said = clean(reply.mood, 20).toLowerCase();
+      const mood: Mood = ending ? 'sleepy' : (MOODS as readonly string[]).includes(said) ? (said as Mood) : 'cozy';
+      const villain = knownVillain || (author === 'villain' ? clean(reply.villain, 200) : '');
+      const result: StoryResponse = {
+        title: clean(reply.title, 80) || 'An Untold Tale',
+        text,
+        illustration,
+        imageUrl: pictureUrl(illustration, storyLook, seed),
+        choices,
+        ending,
+        author,
+        mood,
+        look: storyLook,
+        villain,
+      };
+      console.log(`[story] chapter ${sceneNumber} by ${author} (${model}), mood ${mood}`);
+      return Response.json(result);
+    }
   }
 
   return fail(last.status, last.error);
