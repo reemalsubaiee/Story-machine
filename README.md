@@ -6,7 +6,7 @@ A choose-your-own-adventure **bedtime story** app for kids (ages 3–8) and thei
 - **The writer** (a free AI model on [OpenRouter](https://openrouter.ai)) writes a gentle 5-chapter story, one chapter at a time. Your child can be the hero. Each chapter ends with three choices, and the story gets calmer and sleepier until a cozy "goodnight" ending.
 - **Hero vs villain** (on by default): two different AI models take turns. The hero's storyteller writes chapters 1, 3 and 5; the villain's storyteller invents a cheeky, never-scary villain and writes chapters 2 and 4, each with its own hidden instructions. By the end, the villain becomes a friend.
 - **The illustrator** ([Replicate](https://replicate.com), FLUX Schnell) paints a picture for every chapter from a one-line prompt the writer adds. Without Replicate credit it falls back to [Pollinations](https://pollinations.ai) (free, slower).
-- **The narrator** ([ElevenLabs](https://elevenlabs.io), eleven_v3) reads every chapter aloud in a warm, human voice when you tap **Read it to me**, including the choices ("the yellow button: …"), so children who can't read yet can still choose. The villain's chapters are read by a different, trickster voice.
+- **The narrator** ([ElevenLabs](https://elevenlabs.io), eleven_v3) reads every chapter aloud in a warm, human voice when you tap **Read it to me**, including the choices ("the yellow button: …"), so children who can't read yet can still choose. The villain's chapters are read by a different, trickster voice. When ElevenLabs can't read (most often because the month's characters are used up), **Groq's Orpheus voice** reads instead (free, about 4–5 chapters a day), and after that the **device's own built-in voice** (free, no limits, more robotic), with a small note saying so.
 - **The music**: the writer also names each chapter's mood (cozy, magical, adventurous, mysterious, silly or sleepy), and soft looping background music to match plays under the story, turning itself down while the narrator reads.
 - **Make it move** ([Higgsfield](https://higgsfield.ai), Kling 2.5 Turbo Standard, about $0.16 a clip): turns a chapter's picture into a 5-second moving clip with a still camera and small, gentle movements. It plays on an endless loop in place of the picture, fading softly back into the picture at the end of each pass so the loop never jumps.
 
@@ -36,8 +36,9 @@ App
  │                        + picture prompt + mood (+ the villain)
  ├─ GET  /api/picture  → src/app/api/picture+api.ts → Replicate (falls back to Pollinations)
  │                        paints the picture prompt, returns the image
- ├─ GET  /api/speak    → src/app/api/speak+api.ts   → ElevenLabs (eleven_v3, streamed)
- │                        reads a chapter aloud; the voice starts in about a second
+ ├─ GET  /api/speak    → src/app/api/speak+api.ts   → ElevenLabs (eleven_v3, streamed),
+ │                        then Groq Orpheus (WAV, 200 characters a piece, joined);
+ │                        if both say no, the app uses the device voice (expo-speech)
  └─ POST/GET /api/video → src/app/api/video+api.ts  → Higgsfield (Kling 2.5 Turbo image-to-video)
                           uploads the picture, starts a clip, then reports when it's ready
 ```
@@ -69,6 +70,7 @@ App
    ```
 
    - The ElevenLabs key only needs the Text to Speech permission. Spoken audio uses ElevenLabs credits (about one credit per character), so each chapter's audio is cached for replays.
+   - The Groq key also gives the backup voice, Canopy Labs' Orpheus. Its terms must be accepted once by the Groq account owner, at console.groq.com/playground?model=canopylabs%2Forpheus-v1-english. Its free limits are small (about 3,600 characters a day).
    - Replicate needs billing set up on your account (replicate.com → Account → Billing). Until then pictures come from Pollinations.
    - Higgsfield keys come from console.higgsfield.ai, in two parts (an ID and a secret). It's pay-as-you-go: each finished clip is charged to the account's balance (failed clips are not). Without a key, *Make it move* says it isn't set up yet and everything else works.
 

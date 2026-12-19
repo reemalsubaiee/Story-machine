@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { TalkButton } from '@/components/talk-button';
@@ -47,6 +47,11 @@ export default function Create() {
   const [duel, setDuel] = useState(true);
   const chosen = SPARK_KINDS.find((k) => k.kind === kind)!;
   const ready = spark.trim().length >= 2;
+  // Laptops and tablets on their side: two columns, so the whole form fits on one screen.
+  const { width } = useWindowDimensions();
+  const wide = width >= 900;
+  // A smaller header on laptops and on phones, so more of the form fits on screen.
+  const compact = wide || width < 500;
 
   const begin = () => {
     if (!ready) return;
@@ -64,105 +69,110 @@ export default function Create() {
     <SkyBackground>
       <SafeAreaView style={styles.fill} edges={['top', 'left', 'right']}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <View style={styles.page}>
+          <View style={[styles.page, wide && styles.pageWide]}>
             <Logo />
 
-            <View style={styles.intro}>
+            <View style={[styles.intro, compact && styles.introWide]}>
               <Image
                 source={require('@/assets/images/art/welcome-1.jpg')}
-                style={styles.luma}
+                style={[styles.luma, compact && styles.lumaWide]}
                 contentFit="cover"
                 contentPosition={{ top: '18%', left: '50%' }}
                 accessibilityLabel="Luma the owl"
               />
               <View style={styles.introText}>
-                <Text style={styles.title}>Let’s make a story!</Text>
+                <Text style={[styles.title, compact && styles.titleWide]}>Let’s make a story!</Text>
                 <Text style={styles.sub}>Give Luma a little idea, and she’ll spin it into a {STORY_LENGTH}-chapter bedtime adventure.</Text>
               </View>
             </View>
 
-            <View style={[styles.card, Shadow]}>
-              <Text style={styles.step}>1 · Pick a spark</Text>
-              <View style={styles.kinds}>
-                {SPARK_KINDS.map((k) => {
-                  const on = k.kind === kind;
-                  return (
-                    <Pressable
-                      key={k.kind}
-                      onPress={() => setKind(k.kind)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: on }}
-                      style={({ pressed }) => [styles.kind, on && styles.kindOn, pressed && { opacity: 0.85 }]}>
-                      <Text style={styles.kindEmoji}>{k.emoji}</Text>
-                      <Text style={[styles.kindLabel, on && styles.kindLabelOn]}>{k.label}</Text>
-                    </Pressable>
-                  );
-                })}
+            <View style={[styles.card, Shadow, wide && styles.cardWide]}>
+              <View style={wide && styles.left}>
+                <Text style={styles.step}>1 · Pick a spark</Text>
+                <View style={styles.kinds}>
+                  {SPARK_KINDS.map((k) => {
+                    const on = k.kind === kind;
+                    return (
+                      <Pressable
+                        key={k.kind}
+                        onPress={() => setKind(k.kind)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: on }}
+                        style={({ pressed }) => [styles.kind, wide && styles.kindWide, on && styles.kindOn, pressed && { opacity: 0.85 }]}>
+                        <Text style={styles.kindEmoji}>{k.emoji}</Text>
+                        <Text style={[styles.kindLabel, on && styles.kindLabelOn]}>{k.label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <Text style={styles.step}>2 · {chosen.hint}</Text>
+                <TalkButton onText={setSpark} />
               </View>
 
-              <Text style={styles.step}>2 · {chosen.hint}</Text>
-              <TalkButton onText={setSpark} />
-              <Text style={styles.or}>or type it</Text>
-              <TextInput
-                value={spark}
-                onChangeText={setSpark}
-                placeholder={chosen.placeholder}
-                placeholderTextColor="#A9A5CF"
-                multiline
-                maxLength={300}
-                style={styles.input}
-                accessibilityLabel="Your story idea"
-                onKeyPress={(e) => {
-                  // On the web, Enter makes the story; Shift+Enter adds a new line.
-                  const ev = e.nativeEvent as { key: string; shiftKey?: boolean };
-                  if (Platform.OS === 'web' && ev.key === 'Enter' && !ev.shiftKey) {
-                    (e as unknown as { preventDefault: () => void }).preventDefault();
-                    begin();
-                  }
-                }}
-              />
-              <Pressable onPress={surprise} accessibilityRole="button" style={styles.surprise} hitSlop={6}>
-                <Ionicons name="shuffle" size={18} color={Colors.primary} />
-                <Text style={styles.surpriseText}>Surprise me</Text>
-              </Pressable>
+              <View style={wide && styles.right}>
+                <Text style={styles.or}>{wide ? 'Or type it' : 'or type it'}</Text>
+                <TextInput
+                  value={spark}
+                  onChangeText={setSpark}
+                  placeholder={chosen.placeholder}
+                  placeholderTextColor="#A9A5CF"
+                  multiline
+                  maxLength={300}
+                  style={styles.input}
+                  accessibilityLabel="Your story idea"
+                  onKeyPress={(e) => {
+                    // On the web, Enter makes the story; Shift+Enter adds a new line.
+                    const ev = e.nativeEvent as { key: string; shiftKey?: boolean };
+                    if (Platform.OS === 'web' && ev.key === 'Enter' && !ev.shiftKey) {
+                      (e as unknown as { preventDefault: () => void }).preventDefault();
+                      begin();
+                    }
+                  }}
+                />
+                <Pressable onPress={surprise} accessibilityRole="button" style={styles.surprise} hitSlop={6}>
+                  <Ionicons name="shuffle" size={18} color={Colors.primary} />
+                  <Text style={styles.surpriseText}>Surprise me</Text>
+                </Pressable>
 
-              {!!profile.childName && (
-                <View style={styles.starRow}>
+                {!!profile.childName && (
+                  <View style={styles.starRow}>
+                    <View style={styles.starText}>
+                      <Text style={styles.starTitle}>⭐ Star {profile.childName} in the story</Text>
+                      <Text style={styles.starSub}>{profile.childName} will be the hero.</Text>
+                    </View>
+                    <Switch
+                      value={starring}
+                      onValueChange={setStarring}
+                      trackColor={{ true: Colors.primary, false: Colors.line }}
+                      thumbColor="#FFFFFF"
+                      accessibilityLabel={`Star ${profile.childName} in the story`}
+                    />
+                  </View>
+                )}
+
+                <View style={[styles.starRow, styles.duelRow]}>
                   <View style={styles.starText}>
-                    <Text style={styles.starTitle}>⭐ Star {profile.childName} in the story</Text>
-                    <Text style={styles.starSub}>{profile.childName} will be the hero.</Text>
+                    <Text style={styles.starTitle}>🦸 Hero vs 😈 villain</Text>
+                    <Text style={styles.starSub}>Two different AIs take turns: one writes the hero, one writes a cheeky (never scary) villain.</Text>
                   </View>
                   <Switch
-                    value={starring}
-                    onValueChange={setStarring}
+                    value={duel}
+                    onValueChange={setDuel}
                     trackColor={{ true: Colors.primary, false: Colors.line }}
                     thumbColor="#FFFFFF"
-                    accessibilityLabel={`Star ${profile.childName} in the story`}
+                    accessibilityLabel="Hero versus villain: two storytellers take turns"
                   />
                 </View>
-              )}
 
-              <View style={[styles.starRow, styles.duelRow]}>
-                <View style={styles.starText}>
-                  <Text style={styles.starTitle}>🦸 Hero vs 😈 villain</Text>
-                  <Text style={styles.starSub}>Two different AIs take turns: one writes the hero, one writes a cheeky (never scary) villain.</Text>
-                </View>
-                <Switch
-                  value={duel}
-                  onValueChange={setDuel}
-                  trackColor={{ true: Colors.primary, false: Colors.line }}
-                  thumbColor="#FFFFFF"
-                  accessibilityLabel="Hero versus villain: two storytellers take turns"
+                <PillButton
+                  label="Create the story"
+                  onPress={begin}
+                  disabled={!ready}
+                  icon={<Ionicons name="sparkles" size={20} color="#FFFFFF" />}
+                  style={styles.go}
                 />
               </View>
-
-              <PillButton
-                label="Create the story"
-                onPress={begin}
-                disabled={!ready}
-                icon={<Ionicons name="sparkles" size={20} color="#FFFFFF" />}
-                style={styles.go}
-              />
             </View>
 
             <Text style={styles.footnote}>🌙 {STORY_LENGTH} chapters · 3 choices at every turn · a new picture on every page</Text>
@@ -177,6 +187,14 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   scroll: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 130 },
   page: { width: '100%', maxWidth: 720, alignSelf: 'center' },
+  pageWide: { maxWidth: 1120 },
+  introWide: { marginTop: 8, marginBottom: 14, gap: 14 },
+  lumaWide: { width: 68, height: 68, borderRadius: 34, borderWidth: 3 },
+  titleWide: { fontSize: 28, lineHeight: 34 },
+  cardWide: { flexDirection: 'row', gap: 28, paddingVertical: 20 },
+  left: { flex: 1 },
+  right: { flex: 1.1 },
+  kindWide: { flexBasis: '45%', paddingVertical: 10, gap: 4 },
   intro: { flexDirection: 'row', alignItems: 'center', gap: 18, marginTop: 18, marginBottom: 20 },
   luma: { width: 96, height: 96, borderRadius: 48, borderWidth: 4, borderColor: '#FFFFFF' },
   introText: { flex: 1 },
