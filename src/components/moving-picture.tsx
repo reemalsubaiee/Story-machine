@@ -14,6 +14,11 @@ import type { Scene } from '@/lib/story';
  * through our /api/video route. The clip plays silently on a loop in place of the picture.
  */
 
+/** Shown if the picture still hasn’t appeared after waiting for it. */
+const READY_SOON = '🎨 The picture is taking a little longer to paint. Once it appears, tap Make it move again and watch it come alive!';
+
+const PICTURE_WAIT_MS = 120_000;
+
 /** Check on the clip this often; it usually takes a minute or two. */
 const POLL_MS = 5_000;
 const GIVE_UP_MS = 10 * 60_000;
@@ -89,7 +94,14 @@ function makeClip(storyId: string, page: number, scene: Scene) {
   track(key, async () => {
     saveScene(storyId, page, { videoUrl: undefined });
     // The copy of the picture already on this device, so it isn't painted again.
-    const picture = (await getPicture(storyId, page)) ?? scene.imageUrl;
+    // Tapped while the picture is still being painted: wait for it (up to 2 minutes), then carry on by
+    // itself, so the picture isn’t painted (and paid for) a second time.
+    let picture = await getPicture(storyId, page);
+    for (let waited = 0; !picture && waited < PICTURE_WAIT_MS; waited += 2_000) {
+      await new Promise((r) => setTimeout(r, 2_000));
+      picture = await getPicture(storyId, page);
+    }
+    if (!picture) throw new Error(READY_SOON);
     let res: Response;
     try {
       res = await fetch(apiUrl('/api/video'), {

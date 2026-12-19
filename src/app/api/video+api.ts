@@ -89,7 +89,7 @@ export async function POST(request: Request) {
   if (!picture) return fail(400, 'Which picture should move?');
 
   const image = await readPicture(picture, new URL(request.url).origin).catch(() => null);
-  if (!image) return fail(400, "That picture isn't ready yet. Wait for it to finish painting.");
+  if (!image) return fail(400, '🎨 The picture is still being painted. Once it appears, tap Make it move and watch it come alive!');
   if (image.bytes.byteLength > MAX_PICTURE_BYTES) return fail(413, 'That picture is too big to animate.');
 
   // 1. Ask Higgsfield where to upload the picture, then upload it there.

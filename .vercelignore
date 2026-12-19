@@ -1,0 +1,8 @@
+# Never upload local secrets: the keys live in Vercel's environment variables instead.
+.env*.local
+.env
+# Built on Vercel, not uploaded.
+node_modules
+dist
+.expo
+.claude
