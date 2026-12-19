@@ -129,8 +129,8 @@ export function ScenePicture({
           <ActivityIndicator color={Colors.gold} />
           <Text style={styles.note}>
             {picture.state === 'painting'
-              ? 'Luma is painting this page…'
-              : `Luma is resting her paintbrush. Back in ${picture.seconds}s…`}
+              ? '✨ Painting a little magic…'
+              : `🖌️ The magic paintbrush is resting. Back in ${picture.seconds}s…`}
           </Text>
           <Text style={styles.prompt} numberOfLines={3}>
             “{caption}”

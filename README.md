@@ -8,7 +8,7 @@ A choose-your-own-adventure **bedtime story** app for kids (ages 3–8) and thei
 - **The illustrator** ([Replicate](https://replicate.com), FLUX Schnell) paints a picture for every chapter from a one-line prompt the writer adds. Without Replicate credit it falls back to [Pollinations](https://pollinations.ai) (free, slower).
 - **The narrator** ([ElevenLabs](https://elevenlabs.io), eleven_v3) reads every chapter aloud in a warm, human voice when you tap **Read it to me**, including the choices ("the yellow button: …"), so children who can't read yet can still choose. The villain's chapters are read by a different, trickster voice.
 - **The music**: the writer also names each chapter's mood (cozy, magical, adventurous, mysterious, silly or sleepy), and soft looping background music to match plays under the story, turning itself down while the narrator reads.
-- **Make it move** ([Higgsfield](https://higgsfield.ai), Kling 3.0): turns a chapter's picture into a 5-second moving clip that plays in place of the picture.
+- **Make it move** ([Higgsfield](https://higgsfield.ai), Kling 2.5 Turbo Standard, about $0.16 a clip): turns a chapter's picture into a 5-second moving clip with a still camera and small, gentle movements. It plays on an endless loop in place of the picture, fading softly back into the picture at the end of each pass so the loop never jumps.
 
 Built with Expo (React Native), so it runs on the web, tablets and phones.
 
@@ -38,7 +38,7 @@ App
  │                        paints the picture prompt, returns the image
  ├─ GET  /api/speak    → src/app/api/speak+api.ts   → ElevenLabs (eleven_v3, streamed)
  │                        reads a chapter aloud; the voice starts in about a second
- └─ POST/GET /api/video → src/app/api/video+api.ts  → Higgsfield (Kling 3.0 image-to-video)
+ └─ POST/GET /api/video → src/app/api/video+api.ts  → Higgsfield (Kling 2.5 Turbo image-to-video)
                           uploads the picture, starts a clip, then reports when it's ready
 ```
 

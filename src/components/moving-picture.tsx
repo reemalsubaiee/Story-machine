@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEffect, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Colors, Fonts } from '@/constants/book';
 import { apiUrl } from '@/lib/api';
@@ -131,7 +131,7 @@ export function MakeItMove({ storyId, page, scene, again }: { storyId: string; p
     return (
       <View style={styles.row} accessibilityLiveRegion="polite">
         <ActivityIndicator color={Colors.gold} size="small" />
-        <Text style={styles.working}>Luma is bringing this picture to life… (about a minute)</Text>
+        <Text style={styles.working}>🪄 Making magic happen: the picture is coming to life… (about a minute)</Text>
       </View>
     );
   }
@@ -150,30 +150,68 @@ export function MakeItMove({ storyId, page, scene, again }: { storyId: string; p
   );
 }
 
-/** Plays a page's clip silently on a loop, filling the picture frame. Reports if the clip can't load (they expire after about a week). */
+/** How long the clip takes to melt back into the still picture before it starts again. */
+const FADE_S = 0.8;
+
+/**
+ * Plays a page's clip silently, over and over, filling the picture frame. The clip starts
+ * from the picture, so just before each end it fades back into the still picture (the
+ * clip's own first frame) and starts again: a gentle, endless loop with no jump.
+ * Reports if the clip can't load (they expire after about a week).
+ */
 export function ClipLayer({ url, onError }: { url: string; onError: () => void }) {
   const player = useVideoPlayer(url, (p) => {
-    p.loop = true;
     p.muted = true;
-    p.play();
+    p.loop = false;
+    p.timeUpdateEventInterval = 0.1;
   });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const { currentTime } = useEvent(player, 'timeUpdate', { currentTime: 0, currentLiveTimestamp: null, currentOffsetFromLive: null, bufferedPosition: 0 });
+  const [opacity] = useState(() => new Animated.Value(0));
+  // Set the moment a fade starts, so quick time updates can't start a second one.
+  const fading = useRef(false);
+
   useEffect(() => {
     if (status === 'error') onError();
   }, [status, onError]);
+
+  // Start (browsers ignore "play" before the clip has loaded) and fade in once the first frame is ready.
+  useEffect(() => {
+    if (status !== 'readyToPlay') return;
+    player.play();
+    Animated.timing(opacity, { toValue: 1, duration: 400, useNativeDriver: true }).start();
+  }, [status, opacity, player]);
+
+  // Near the end: fade into the still picture, then start again from the top and fade back in.
+  const duration = player.duration;
+  useEffect(() => {
+    if (fading.current || !duration || currentTime < duration - FADE_S) return;
+    fading.current = true;
+    Animated.timing(opacity, { toValue: 0, duration: FADE_S * 1000, useNativeDriver: true }).start(() => {
+      player.replay();
+      Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }).start(() => {
+        fading.current = false;
+      });
+    });
+  }, [currentTime, duration, opacity, player]);
+
   return (
-    <VideoView
-      player={player}
-      style={StyleSheet.absoluteFill}
-      contentFit="cover"
-      nativeControls={false}
-      playsInline
-      accessibilityLabel="The picture, moving"
-    />
+    <Animated.View style={[StyleSheet.absoluteFill, { opacity }]} pointerEvents="none">
+      <VideoView
+        player={player}
+        style={styles.clip}
+        contentFit="cover"
+        nativeControls={false}
+        playsInline
+        accessibilityLabel="The picture, moving"
+      />
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
+  // A web <video> pinned to all four edges keeps its own size, so it also needs 100% width and height.
+  clip: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   wrap: { gap: 6, alignItems: 'flex-start' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   working: { fontFamily: Fonts.bodyBold, color: Colors.moonSoft, fontSize: 14, flexShrink: 1 },

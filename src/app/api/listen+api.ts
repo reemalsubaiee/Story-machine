@@ -48,7 +48,7 @@ export async function POST(request: Request) {
   } catch {
     return fail(400, "The recording wasn't readable.");
   }
-  if (!audio || audio.size < 800) return fail(400, "Luma didn't hear anything. Hold the button while you talk.");
+  if (!audio || audio.size < 800) return fail(400, "We didn't hear anything. Hold the button while you talk.");
   if (audio.size > MAX_BYTES) return fail(413, 'That was a long one! Keep your idea to a few sentences.');
 
   // Groq works out the format from the file name, so keep a sensible extension.
@@ -82,6 +82,6 @@ export async function POST(request: Request) {
 
   const data = (await res.json().catch(() => ({}))) as { text?: string };
   const text = (data.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
-  if (!text || SILENCE.test(text)) return fail(422, "Luma didn't catch that. Try again, a little closer to the microphone.");
+  if (!text || SILENCE.test(text)) return fail(422, "We didn't catch that. Try again, a little closer to the microphone.");
   return Response.json({ text });
 }

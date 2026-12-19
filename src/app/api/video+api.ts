@@ -1,6 +1,6 @@
 /*
  * /api/video: turns a page's picture into a short moving clip with Higgsfield
- * (https://docs.higgsfield.ai), using Kling 3.0 image-to-video.
+ * (https://docs.higgsfield.ai), using Kling 2.5 Turbo Standard image-to-video.
  *
  * POST { picture: data URI of the painted page (or our own /api/picture?… path), prompt }
  *   → { id }   the Higgsfield request id; the clip takes a minute or two
@@ -13,8 +13,12 @@
  */
 
 const API = 'https://api.higgsfield.ai';
-/** Kling 3.0 Standard: 3 to 15 seconds, from one picture. Set HIGGSFIELD_VIDEO_MODEL to use another endpoint. */
-const DEFAULT_MODEL = 'kling-video/v3.0/std/image-to-video';
+/**
+ * Kling 2.5 Turbo Standard: the cheapest sharp option (720p, $0.0315 a second, so about
+ * $0.16 a clip). PixVerse v6 at 360p is a little cheaper but blurry on a tablet; Kling 3.0
+ * Standard is about $0.36 a clip. Set HIGGSFIELD_VIDEO_MODEL to use another endpoint.
+ */
+const DEFAULT_MODEL = 'kling-video/v2.5-turbo/standard/image-to-video';
 const SECONDS = 5;
 /** Pictures from Replicate are about 100 KB; this leaves plenty of room. */
 const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
@@ -43,9 +47,12 @@ function credentials(): string | null {
 async function problem(res: Response, what: string): Promise<Response> {
   const detail = (await res.text().catch(() => '')).slice(0, 300);
   console.warn(`[video] ${what}: ${res.status} ${detail}`);
+  // Checked first: Higgsfield answers 403 "not_enough_credits" when the balance is empty.
+  if (res.status === 402 || /balance|credit|insufficient|funds/i.test(detail)) {
+    return fail(502, 'The Higgsfield account needs credit to make moving pictures. Add balance in the Higgsfield console (console.higgsfield.ai).');
+  }
   if (res.status === 401 || res.status === 403) return fail(502, 'Higgsfield rejected the key. Check HIGGSFIELD_API_KEY and HIGGSFIELD_API_SECRET.');
-  if (res.status === 402 || /balance|credit|insufficient/i.test(detail)) return fail(502, 'The Higgsfield account needs more balance to make videos.');
-  if (res.status === 429) return fail(429, 'Luma is animating lots of pages right now. Try again in a minute.');
+  if (res.status === 429) return fail(429, 'Lots of pictures are coming to life right now. Try again in a minute.');
   return fail(502, `The animator had a problem (error ${res.status}).`);
 }
 
@@ -104,7 +111,7 @@ export async function POST(request: Request) {
   // 2. Ask for the clip: gentle movement only, like a picture book coming to life.
   const prompt = [
     scene,
-    'The picture gently comes to life: soft, slow movement, a slow gentle camera push-in, twinkling lights, hair and fabric swaying a little, characters blinking and breathing calmly. Calm bedtime mood, keep the same storybook art style, no new characters, no text.',
+    'Static camera: the camera does not move, pan or zoom, and the framing stays exactly as in the picture, with every character staying in place. Only small, gentle movements inside the picture: twinkling stars and lights, softly falling snow or drifting sparkles, hair and fabric swaying a little, characters blinking and breathing calmly. Calm bedtime mood, the same storybook art style, no new characters, no text.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -112,7 +119,14 @@ export async function POST(request: Request) {
   const job = await fetch(`${API}/${model}`, {
     method: 'POST',
     headers: { Authorization: auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ image_url: public_url, prompt, duration: SECONDS, sound: 'off' }),
+    body: JSON.stringify({
+      image_url: public_url,
+      prompt,
+      duration: SECONDS,
+      // The app plays clips silently; only Kling 3.0 makes (and charges for) sound unless told not to.
+      ...(model.includes('v3.0') ? { sound: 'off' } : {}),
+      ...(model.includes('kling') ? { negative_prompt: 'camera movement, panning, zooming, tracking shot, characters leaving the frame, fast motion, sudden changes, distorted faces, extra limbs, text, words, scary' } : {}),
+    }),
   });
   if (!job.ok) return problem(job, 'submit');
   const { request_id } = (await job.json()) as { request_id?: string };
@@ -138,7 +152,7 @@ export async function GET(request: Request) {
       return fail(422, "The animator wouldn't make this one. Try another page.");
     case 'failed':
     case 'canceled':
-      return fail(502, "Luma couldn't animate this page. Try again.");
+      return fail(502, "This picture couldn't come to life. Try again.");
     default:
       return Response.json({ status: 'working' });
   }

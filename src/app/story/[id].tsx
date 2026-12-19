@@ -19,11 +19,11 @@ import { useStoryWriter } from '@/lib/use-story-writer';
 import { VILLAIN_VOICE } from '@/lib/voices';
 
 const WRITING_LINES = [
-  'Luma is dipping her quill in moonlight…',
-  'Luma is thinking about what happens next…',
-  'Listening to the stars for ideas…',
-  'Fluffing the pillows of the story…',
-  'Turning the page…',
+  '✨ Making magic happen…',
+  '🌙 Sprinkling a little moon dust…',
+  '⭐ Asking the stars what happens next…',
+  '🪄 Stirring the story pot…',
+  '💫 Almost there, the magic is working…',
 ];
 
 export default function StoryReader() {
@@ -415,7 +415,7 @@ function ReadAloudBar({
         )}
         <Text style={styles.nowReadingText}>
           {state === 'loading'
-            ? 'Luma is warming up her voice…'
+            ? '✨ Warming up the storyteller’s voice…'
             : playing
               ? 'Reading aloud…'
               : state === 'done'
@@ -452,7 +452,7 @@ function useTicks(ms: number) {
   return n;
 }
 
-/** Shown while chapter 1 is written: Luma, and a gentle note that changes every few seconds. */
+/** Shown while chapter 1 is written: a gentle "making magic" note that changes every few seconds. */
 function FirstChapterWait() {
   const seconds = useSeconds();
   return (
@@ -463,7 +463,7 @@ function FirstChapterWait() {
         contentFit="cover"
         contentPosition={{ top: '18%', left: '50%' }}
       />
-      <Text style={styles.bigNote}>Luma is dreaming up your story…</Text>
+      <Text style={styles.bigNote}>✨ Making magic happen…</Text>
       <ActivityIndicator color={Colors.gold} size="large" />
       <Text style={styles.smallNote}>
         {seconds < 12 ? 'This takes about half a minute.' : `Good stories take a moment. ${seconds}s`}

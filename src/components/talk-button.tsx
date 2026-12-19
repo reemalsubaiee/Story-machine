@@ -15,7 +15,7 @@ export function TalkButton({ onText }: { onText: (text: string) => void }) {
   const listening = state === 'recording' || state === 'starting';
   const thinking = state === 'thinking';
 
-  // A soft glow that breathes while Luma is listening.
+  // A soft glow that breathes while it listens.
   const [pulse] = useState(() => new Animated.Value(0));
   useEffect(() => {
     if (!listening) {
@@ -34,12 +34,12 @@ export function TalkButton({ onText }: { onText: (text: string) => void }) {
   }, [listening, pulse]);
 
   const label = thinking
-    ? 'Luma is writing down your words…'
+    ? '✨ Turning your words into magic…'
     : state === 'starting'
-      ? 'Get ready…'
+      ? '🎙️ Get ready…'
       : listening
-      ? `Listening… let go when you're done${listener.seconds ? ` · 0:${String(listener.seconds).padStart(2, '0')}` : ''}`
-      : 'Hold to tell Luma your idea';
+      ? `👂 Listening… let go when you're done${listener.seconds ? ` · 0:${String(listener.seconds).padStart(2, '0')}` : ''}`
+      : 'Hold and tell your story idea';
 
   return (
     <View style={styles.wrap}>

@@ -31,7 +31,7 @@ async function transcribe(uri: string): Promise<string> {
   try {
     res = await fetch(apiUrl('/api/listen'), { method: 'POST', body: form });
   } catch {
-    throw new Error("Couldn't reach Luma. Check the internet and try again.");
+    throw new Error("Couldn't reach the story magic. Check the internet and try again.");
   }
   const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
   if (!res.ok || !data.text) throw new Error(data.error || `Something went wrong (error ${res.status}).`);
@@ -72,7 +72,7 @@ export function useSparkListener(onText: (text: string) => void) {
     const uri = recorder.uri;
     if (!uri) {
       setState('idle');
-      setError("Luma didn't hear anything. Try again.");
+      setError("We didn't hear anything. Try again.");
       return;
     }
     setState('thinking');
@@ -94,7 +94,7 @@ export function useSparkListener(onText: (text: string) => void) {
       try {
         const permission = await AudioModule.requestRecordingPermissionsAsync();
         if (!permission.granted) {
-          setError('Luma needs the microphone to hear your idea. You can allow it in Settings, or type instead.');
+          setError('Moonbeam needs the microphone to hear your idea. You can allow it in Settings, or type instead.');
           setState('idle');
           return false;
         }
