@@ -1,1 +1,95 @@
-# Story-machine
+# Moonbeam ✦ bedtime stories
+
+A choose-your-own-adventure **bedtime story** app for kids (ages 3–8) and their parents. Give Luma the owl a little spark (a character, a place, a feeling or a first line) and two AIs work together:
+
+- **The writer** (a free AI model on [OpenRouter](https://openrouter.ai)) writes a gentle 5-chapter story, one chapter at a time. Your child can be the hero. Each chapter ends with three choices, and the story gets calmer and sleepier until a cozy "goodnight" ending.
+- **The illustrator** ([Replicate](https://replicate.com), FLUX Schnell) paints a picture for every chapter from a one-line prompt the writer adds. Without Replicate credit it falls back to [Pollinations](https://pollinations.ai) (free, slower).
+
+- **The narrator** ([ElevenLabs](https://elevenlabs.io), eleven_v3) reads every chapter aloud in a warm, human voice when you tap **Read it to me**, including the choices ("the yellow button: …"), so children who can't read yet can still choose. Once it's on, each new chapter is read as soon as it arrives.
+
+Built with Expo (React Native), so it runs on the web, tablets and phones.
+
+## Screens
+
+| Screen | What it does |
+| --- | --- |
+| **Welcome** (first visit) | Three pages that introduce Luma, then ask for the child's first name (optional) |
+| **Home** | "Hi, Emma!", a big *Create a new story* card, *Continue your story*, and four story ideas for tonight |
+| **Create** | Pick a spark type, type an idea (or *Surprise me*), choose whether the child stars in it |
+| **Story** | A night-sky reader: one chapter per page, a picture, big text, **Read it to me**, colourful choice buttons, page dots to flip back |
+| **Library** | Every story made on this device, finished or not, to read again |
+| **Profile** | Change the child's name, choose the narrator's voice (Matilda or George, with a sample), notes for grown-ups |
+
+Stories and their pictures are saved only on the device (AsyncStorage / the browser's local storage).
+
+## How it works
+
+```
+App
+ ├─ POST /api/story    → src/app/api/story+api.ts   → OpenRouter (:free model)
+ │                        hidden bedtime-storyteller instructions; returns chapter + choices + picture prompt
+ ├─ GET  /api/picture  → src/app/api/picture+api.ts → Replicate (falls back to Pollinations)
+ │                        paints the picture prompt, returns the image
+ └─ GET  /api/speak    → src/app/api/speak+api.ts   → ElevenLabs (eleven_v3, streamed)
+                          reads a chapter aloud; the voice starts in about a second
+```
+
+- Keys stay on the server. The app only talks to its own two routes.
+- **Free models get busy**, so the server tries several in order, and asks again if a model writes something unusable.
+- **Every picture matches.** The first chapter also describes how the hero and world look, and that description, one shared seed and one art style go into every picture of the story.
+- **Pollinations' free tier** paints one image every 45 seconds; meanwhile the page shows "Luma is resting her paintbrush" with a countdown.
+
+## Setup
+
+1. Install packages:
+
+   ```
+   npm install
+   ```
+
+2. Copy `.env.example` to `.env.local` (git-ignored, never committed) and fill in:
+
+   ```
+   OPENROUTER_API_KEY=your-openrouter-key
+   REPLICATE_API_TOKEN=your-replicate-token
+   ELEVENLABS_API_KEY=your-elevenlabs-key
+   ```
+
+   The ElevenLabs key only needs the Text to Speech permission. Spoken audio uses ElevenLabs credits (about one credit per character), so each chapter's audio is cached for replays.
+
+   Replicate needs billing set up on your account (replicate.com → Account → Billing). Until then pictures come from Pollinations.
+
+3. Start it:
+
+   ```
+   npm run web
+   ```
+
+   Then open http://localhost:8081. For phones, run `npm start` and scan the QR code with Expo Go.
+
+## The app's own artwork
+
+Luma and the other pictures in `assets/images/art` were painted by AI with `scripts/make-art.mjs`. Once Replicate has credit, repaint them all in better quality:
+
+```
+node scripts/make-art.mjs --redo
+```
+
+or just some: `node scripts/make-art.mjs --only=home-hero,welcome-2`.
+
+## Project layout
+
+| Path | What it is |
+| --- | --- |
+| `src/app/_layout.tsx` | Fonts, saved data, and the welcome-or-app switch |
+| `src/app/welcome.tsx` | The three welcome pages |
+| `src/app/(tabs)/` | Home, Create, Library and Profile, with the floating tab bar |
+| `src/app/story/[id].tsx` | The story reader |
+| `src/app/api/story+api.ts` | The writer: hidden instructions, OpenRouter call, model fallback |
+| `src/app/api/picture+api.ts` | The illustrator: Replicate, with Pollinations as a fallback |
+| `src/app/api/speak+api.ts` | The narrator: ElevenLabs speech, streamed |
+| `src/lib/narration.ts`, `src/lib/use-narrator.ts` | What the narrator says for a page, and the audio player |
+| `src/lib/library.ts` | Saved stories, the child's name, and saved pictures |
+| `src/lib/use-story-writer.ts` | Asks for each next chapter and saves it |
+| `src/components/` | Buttons, backgrounds, the chapter picture, story covers |
+| `src/constants/book.ts` | Colours, fonts and shapes of the Moonbeam look |
