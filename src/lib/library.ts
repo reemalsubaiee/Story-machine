@@ -23,15 +23,19 @@ export type SavedStory = {
   scenes: Scene[];
   /** The choice made after each scene (one fewer than scenes while a choice is pending). */
   chosen: string[];
+  /** Hero and villain mode: two AIs take turns writing. */
+  duel?: boolean;
+  /** Who the villain is, once the villain’s storyteller has invented them. */
+  villain?: string;
 };
 
-/** voice: the narrator for "Read it to me". */
-export type Profile = { childName: string; onboarded: boolean; voice: VoiceId };
+/** voice: the narrator for "Read it to me"; music: background music in the reader. */
+export type Profile = { childName: string; onboarded: boolean; voice: VoiceId; music: boolean };
 
 type State = { ready: boolean; profile: Profile; stories: SavedStory[] };
 
 const KEY = 'moonbeam:v1';
-let state: State = { ready: false, profile: { childName: '', onboarded: false, voice: DEFAULT_VOICE }, stories: [] };
+let state: State = { ready: false, profile: { childName: '', onboarded: false, voice: DEFAULT_VOICE, music: true }, stories: [] };
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -59,7 +63,7 @@ export async function loadLibrary() {
     const saved = raw ? (JSON.parse(raw) as Partial<State>) : {};
     state = {
       ready: true,
-      profile: { childName: '', onboarded: false, voice: DEFAULT_VOICE, ...saved.profile },
+      profile: { childName: '', onboarded: false, voice: DEFAULT_VOICE, music: true, ...saved.profile },
       stories: Array.isArray(saved.stories) ? saved.stories : [],
     };
   } catch {
@@ -84,7 +88,7 @@ export function saveProfile(profile: Partial<Profile>) {
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
-export function createStory(spark: string, kind: SparkKind, childName: string): SavedStory {
+export function createStory(spark: string, kind: SparkKind, childName: string, duel = false): SavedStory {
   const story: SavedStory = {
     id: newId(),
     createdAt: Date.now(),
@@ -97,6 +101,8 @@ export function createStory(spark: string, kind: SparkKind, childName: string): 
     look: '',
     scenes: [],
     chosen: [],
+    duel,
+    villain: '',
   };
   update({ stories: [story, ...state.stories] });
   return story;

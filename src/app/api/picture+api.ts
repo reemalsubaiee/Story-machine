@@ -128,7 +128,11 @@ async function paintWithPollinations(prompt: string, seed: number): Promise<Resp
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const prompt = (url.searchParams.get('prompt') ?? '').trim().slice(0, 900);
+  const prompt = (url.searchParams.get('prompt') ?? '')
+    .trim()
+    // Older stories asked for "big friendly eyes", which painted odd-looking eyes; ask for simpler faces.
+    .replace(/cute rounded characters with big friendly eyes/i, 'cute rounded characters with simple sweet faces, small friendly eyes and gentle smiles')
+    .slice(0, 900);
   const parsedSeed = Number.parseInt(url.searchParams.get('seed') ?? '', 10);
   const seed = Number.isFinite(parsedSeed) ? parsedSeed : 1;
   if (prompt.length < 3) return fail(400, 'Nothing to paint.');

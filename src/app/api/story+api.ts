@@ -4,10 +4,14 @@
  * model through OpenRouter (https://openrouter.ai), then turns the scene's
  * one-line illustration prompt into a picture URL.
  *
- * Two AIs work together: the writer (an OpenRouter :free model) writes the
- * scene, three choices and a prompt for the illustrator; the illustrator
- * (Replicate, or free Pollinations without a token) paints that prompt,
- * through our own /api/picture route.
+ * Several AIs work together:
+ * - the writer (an OpenRouter :free model) writes the scene, three choices, a prompt
+ *   for the illustrator, and the scene's mood (which picks the background music);
+ * - in hero and villain mode there are two writers, each a different model with its
+ *   own hidden instructions, and they take turns: the hero's storyteller writes
+ *   chapters 1, 3 and 5, the villain's storyteller writes 2 and 4;
+ * - the illustrator (Replicate, or free Pollinations) paints the prompt, through our
+ *   own /api/picture route.
  *
  * The OpenRouter key stays here on the server (OPENROUTER_API_KEY); the app
  * only ever talks to this route.
@@ -16,7 +20,17 @@
  * Replies: StoryResponse  or  { error: string } with an HTTP error status
  */
 
-import { SPARK_KINDS, STORY_LENGTH, type SparkKind, type StoryRequest, type StoryResponse } from '@/lib/story';
+import {
+  authorOf,
+  MOODS,
+  SPARK_KINDS,
+  STORY_LENGTH,
+  type Author,
+  type Mood,
+  type SparkKind,
+  type StoryRequest,
+  type StoryResponse,
+} from '@/lib/story';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
@@ -31,13 +45,19 @@ const DEFAULT_MODELS = [
   'z-ai/glm-5.3:free',
   'google/gemma-4-31b-it:free',
 ];
+/**
+ * The villain's storyteller is a different AI from the hero's: it starts with these,
+ * then falls back to the rest. Set OPENROUTER_VILLAIN_MODEL to choose others.
+ */
+const VILLAIN_FIRST = ['z-ai/glm-5.3:free', 'google/gemma-4-31b-it:free'];
+
 /** Stop trying more models after this long, so the reader isn't left waiting forever. */
 const TOTAL_BUDGET_MS = 110_000;
 const PER_MODEL_TIMEOUT_MS = 75_000;
 
 /** Every picture gets the same style, so the story looks like one picture book. */
 const ART_STYLE =
-  "whimsical children's picture book illustration, soft pastel colors, cute rounded characters with big friendly eyes, dreamy glow, cozy, gentle light, painterly, no text, no words";
+  "whimsical children's picture book illustration, soft pastel colors, cute rounded characters with simple sweet faces, small friendly eyes and gentle smiles, dreamy glow, cozy, gentle light, painterly, no text, no words";
 
 // A small per-visitor limit, so the key can't be drained by one person.
 const LIMIT = 12;
@@ -55,49 +75,82 @@ const fail = (status: number, error: string) => Response.json({ error }, { statu
 const clean = (s: unknown, max = 4000) =>
   typeof s === 'string' ? s.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, max) : '';
 
-/** The hidden instructions: the reader never sees these. */
-const SYSTEM_PROMPT = `You are Moonbeam, a gentle storyteller who writes choose-your-own-adventure BEDTIME stories for young children (ages 3 to 8). A parent reads each chapter aloud at bedtime, and the child picks what happens next.
+// ---- The hidden instructions: the reader never sees these ----------------------
 
-The family gives you a spark (a character, a place, a feeling or a first line), and sometimes the child's first name. If you have the child's name, the child is the hero of the story, alongside the spark. Write in the third person ("Emma tiptoed…"), in the past tense, so it reads aloud beautifully.
+const AUDIENCE = `You write choose-your-own-adventure BEDTIME stories for young children (ages 3 to 8). A parent reads each chapter aloud at bedtime, and the child picks what happens next.
 
-Each chapter:
+The family gives a spark (a character, a place, a feeling or a first line), and sometimes the child's first name. If you have the child's name, the child is the hero of the story, alongside the spark. Write in the third person ("Emma tiptoed…"), in the past tense, so it reads aloud beautifully.`;
+
+const CHAPTER_RULES = `Each chapter:
 - 90 to 140 words, in 2 or 3 short paragraphs separated by a blank line.
 - Simple words a young child understands, short sentences, a little rhythm and repetition, gentle sounds ("swish", "hush").
-- Warm, magical and kind: friendly creatures, wonder, small brave moments, helping others. A tiny bit of mystery is fine, but nothing scary: no monsters that hurt, no danger, no getting lost alone, no sadness that isn't soothed.
+- Warm, magical and kind. A tiny bit of mystery or mischief is fine, but nothing truly scary: nobody gets hurt, no real danger, no getting lost alone, no sadness that isn't soothed.
 - Follows on directly from the last choice, so the choice really matters.
 - Ends with a simple question about what to do next (except the last chapter).
 
 Choices (every chapter except the last): exactly 3, each at most 7 easy words, each starting with one fitting emoji, then a verb (for example "🐢 Ask the turtle for help"). Make them clearly different (one curious, one kind, one playful). Never "go back" or "do nothing".
 
-The story has ${STORY_LENGTH} chapters. As it goes on it gets calmer and sleepier: softer light, slower moments, yawns. On chapter ${STORY_LENGTH - 1}, every choice leads towards home and bed. Chapter ${STORY_LENGTH} is the ending: everything turns out well, everyone is safe and cozy, and the hero drifts off to sleep; end with a soft goodnight line. Set "ending" to true and give no choices.
+The story has ${STORY_LENGTH} chapters. As it goes on it gets calmer and sleepier: softer light, slower moments, yawns. On chapter ${STORY_LENGTH - 1}, every choice leads towards home and bed. Chapter ${STORY_LENGTH} is the ending: everything turns out well, everyone is safe and cozy, and the hero drifts off to sleep; end with a soft goodnight line. Set "ending" to true and give no choices.`;
 
-"illustration": one line (at most 30 words) for an illustrator, describing the single loveliest moment of this chapter: who is there, what they are doing, where, and the light. Describe what can be seen, not names or feelings. Never ask for text or words in the picture.
+const FIELDS = `"illustration": one line (at most 30 words) for an illustrator, describing the single loveliest moment of this chapter: who is there, what they are doing, where, and the light. Describe what can be seen, not names or feelings. Never ask for text or words in the picture.
 
 "look": on the first chapter, one line (at most 30 words) describing how the hero and the world look (a young child's age, hair, pajamas or clothes, colours; the setting), so every picture matches. On later chapters, repeat the look you were given.
 
 "title": a short, magical title for the whole story (at most 6 words). On later chapters, repeat the title you were given.
 
+"mood": the tone of THIS chapter, which picks its background music. One of: "cozy" (warm, safe, homely), "magical" (wonder, sparkles, enchantment), "adventurous" (a journey, bravery, excitement), "mysterious" (secrets, shadows, a puzzle), "silly" (giggles, mischief, funny moments), "sleepy" (yawns, lullaby, drifting off).
+
 If the spark is not suitable for a young child's bedtime story (violent, scary, hateful, sexual, or about a real private person), set "ok" to false and give a short, kind "reason" for the parent; otherwise "ok" is true and "reason" is "".
 
-Write in the same language as the spark.
+Write in the same language as the spark.`;
 
-Answer with JSON only, using exactly these fields: "ok", "reason", "title", "scene" (the full chapter text), "illustration", "look", "choices", "ending".`;
+const answerWith = (villain: boolean) =>
+  `Answer with JSON only, using exactly these fields: "ok", "reason", "title", "scene" (the full chapter text), "illustration", "look", "mood", ${villain ? '"villain", ' : ''}"choices", "ending".`;
 
-const RESPONSE_SCHEMA = {
-  type: 'object',
-  properties: {
+function systemPrompt(author: Author, villain: string): string {
+  if (author === 'solo') {
+    return [`You are Moonbeam, a gentle storyteller.`, AUDIENCE, CHAPTER_RULES, FIELDS, answerWith(false)].join('\n\n');
+  }
+  if (author === 'hero') {
+    return [
+      `You are the HERO'S STORYTELLER. Another storyteller, the villain's, writes every other chapter, and you take turns. You write chapters 1, 3 and ${STORY_LENGTH}.`,
+      AUDIENCE,
+      `Your side of the story is the hero's: brave, kind, clever and curious. On chapter 1, set the scene and the hero's wish or adventure. On chapter 3, the hero finds a gentle, clever way past the villain's mischief from the chapter before (with help from friends), and wonders why the villain is so grumpy. On the last chapter, the hero turns the villain into a friend (a hug, a shared blanket, a lullaby) and everyone falls asleep.${villain ? `\n\nThe villain in this story: ${villain}` : ''}`,
+      CHAPTER_RULES,
+      FIELDS,
+      answerWith(false),
+    ].join('\n\n');
+  }
+  return [
+    `You are the VILLAIN'S STORYTELLER. Another storyteller, the hero's, writes every other chapter, and you take turns. You write chapters 2 and 4.`,
+    AUDIENCE,
+    `Your side of the story is the villain's: a cheeky, harmless bedtime villain, more grumpy and mischievous than mean (for example a sulky cloud who hides the stars, a sneaky sock goblin, a grumbling moon-moth who tangles the paths). Villains in these stories are never cruel, never frightening, and nobody is ever in danger.
+
+${villain ? `The villain in this story: ${villain}. Keep the same villain.` : 'On chapter 2, invent the villain: a name and how it looks, fitting the story so far. Put that in "villain" (one line, at most 25 words, for example "Grumbleweed, a small purple storm cloud with a frowny face and tiny lightning sparks").'}
+
+In your chapters, the villain makes their move: a funny, gentle problem or twist that gets in the hero's way (something hidden, tangled, swapped, stolen or switched off), told with humour and a little of the villain's grumpy voice. On chapter 4, the villain's mischief runs out of steam: show a hint that the villain is actually lonely, tired or wants to join in. The choices are three ways the hero could respond, at least one of them kind to the villain.`,
+    CHAPTER_RULES,
+    FIELDS,
+    `"villain": ${villain ? 'repeat the villain you were given.' : 'the villain you invented.'}`,
+    answerWith(true),
+  ].join('\n\n');
+}
+
+function responseSchema(withVillain: boolean) {
+  const properties: Record<string, object> = {
     ok: { type: 'boolean' },
     reason: { type: 'string' },
     title: { type: 'string' },
     scene: { type: 'string' },
     illustration: { type: 'string' },
     look: { type: 'string' },
+    mood: { type: 'string', enum: [...MOODS] },
     choices: { type: 'array', items: { type: 'string' } },
     ending: { type: 'boolean' },
-  },
-  required: ['ok', 'reason', 'title', 'scene', 'illustration', 'look', 'choices', 'ending'],
-  additionalProperties: false,
-};
+  };
+  if (withVillain) properties.villain = { type: 'string' };
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
+}
 
 type AiReply = {
   ok?: boolean;
@@ -110,6 +163,8 @@ type AiReply = {
   story?: string;
   illustration?: string;
   look?: string;
+  mood?: string;
+  villain?: string;
   choices?: string[];
   ending?: boolean;
 };
@@ -138,7 +193,14 @@ function pictureUrl(illustration: string, look: string, seed: number): string {
 
 type Attempt = { reply: AiReply } | { status: number; error: string };
 
-async function askModel(model: string, key: string, messages: object[], referer: string, signal: AbortSignal): Promise<Attempt> {
+async function askModel(
+  model: string,
+  key: string,
+  messages: object[],
+  schema: object,
+  referer: string,
+  signal: AbortSignal,
+): Promise<Attempt> {
   let res: Response;
   try {
     res = await fetch(OPENROUTER_URL, {
@@ -153,7 +215,7 @@ async function askModel(model: string, key: string, messages: object[], referer:
       body: JSON.stringify({
         model,
         messages,
-        response_format: { type: 'json_schema', json_schema: { name: 'story_scene', strict: true, schema: RESPONSE_SCHEMA } },
+        response_format: { type: 'json_schema', json_schema: { name: 'story_scene', strict: true, schema } },
         temperature: 0.9,
         max_tokens: 4000,
       }),
@@ -178,6 +240,19 @@ async function askModel(model: string, key: string, messages: object[], referer:
   }
 }
 
+const AUTHOR_LABEL: Record<Author, string> = { solo: 'Moonbeam', hero: "the hero's storyteller", villain: "the villain's storyteller" };
+
+/** Which models to try, in order: the villain's storyteller starts with a different AI. */
+function modelQueue(author: Author): string[] {
+  const list = (name: string) => (process.env[name] ?? '').split(',').map((m: string) => m.trim()).filter(Boolean);
+  const main = list('OPENROUTER_MODEL').length ? list('OPENROUTER_MODEL') : DEFAULT_MODELS;
+  if (author !== 'villain') return main;
+  const first = list('OPENROUTER_VILLAIN_MODEL').length ? list('OPENROUTER_VILLAIN_MODEL') : VILLAIN_FIRST;
+  // The hero’s favourite model goes last, so the villain is a different AI whenever another one is free.
+  const heroFirst = main[0];
+  return [...first, ...main.filter((m: string) => !first.includes(m) && m !== heroFirst), ...(first.includes(heroFirst) ? [] : [heroFirst])];
+}
+
 export async function POST(request: Request) {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) return fail(503, "Moonbeam isn't set up yet: the OpenRouter key is missing on the server.");
@@ -196,6 +271,8 @@ export async function POST(request: Request) {
   const kind: SparkKind = SPARK_KINDS.some((k) => k.kind === body.kind) ? (body.kind as SparkKind) : 'character';
   const seed = Number.isInteger(body.seed) ? Number(body.seed) : Math.floor(Math.random() * 1e6);
   const look = clean(body.look, 300);
+  const duel = body.duel === true;
+  const knownVillain = duel ? clean(body.villain, 200) : '';
   const pages = (Array.isArray(body.pages) ? body.pages : [])
     .slice(0, STORY_LENGTH - 1)
     .map((p) => ({ text: clean(p?.text, 2000), choice: clean(p?.choice, 200) }))
@@ -205,37 +282,37 @@ export async function POST(request: Request) {
   if (spark.length < 2) return fail(400, 'Give Moonbeam a spark: a few words is enough.');
 
   const sceneNumber = pages.length + 1;
+  const author = authorOf(sceneNumber, duel);
   const kindLabel = SPARK_KINDS.find((k) => k.kind === kind)!.label.toLowerCase();
 
-  // The story so far goes in as a conversation: our chapters, then the child's choices.
-  const opening = [
+  // The story so far, chapter by chapter, with who wrote each one and what the child chose.
+  const sofar = pages
+    .map((p, i) => {
+      const by = duel ? ` (by ${AUTHOR_LABEL[authorOf(i + 1, duel)]})` : '';
+      return `Chapter ${i + 1}${by}:\n${p.text}\n\nThe child chose: ${p.choice}`;
+    })
+    .join('\n\n---\n\n');
+  const ask = [
     `Our spark is ${kindLabel}: ${spark}`,
     childName ? `The child's name is ${childName}. ${childName} is the hero of the story.` : '',
-    `Write chapter 1 of ${STORY_LENGTH}.`,
+    sofar ? `The story so far:\n\n${sofar}` : '',
+    look ? `The look: ${look}` : '',
+    `Write chapter ${sceneNumber} of ${STORY_LENGTH}.${sceneNumber === STORY_LENGTH ? ' This is the sleepy ending.' : ''}`,
   ]
     .filter(Boolean)
     .join('\n\n');
   const messages: object[] = [
-    { role: 'system', content: SYSTEM_PROMPT },
-    { role: 'user', content: opening },
+    { role: 'system', content: systemPrompt(author, knownVillain) },
+    { role: 'user', content: ask },
   ];
-  pages.forEach((p, i) => {
-    messages.push({ role: 'assistant', content: p.text });
-    const next = i + 2;
-    messages.push({
-      role: 'user',
-      content: `We choose: ${p.choice}\n\nWrite chapter ${next} of ${STORY_LENGTH}.${next === STORY_LENGTH ? ' This is the sleepy ending.' : ''}${look ? `\nThe look: ${look}` : ''}`,
-    });
-  });
+  const schema = responseSchema(author === 'villain');
 
-  const envModels = (process.env.OPENROUTER_MODEL ?? '').split(',').map((m: string) => m.trim()).filter(Boolean);
-  const models = envModels.length ? envModels : DEFAULT_MODELS;
   const referer = new URL(request.url).origin;
   const deadline = Date.now() + TOTAL_BUDGET_MS;
 
   let last: { status: number; error: string } = { status: 502, error: "Couldn't reach the storyteller." };
   // A model that answered but wrote something unusable gets one more go before we move on.
-  const queue = [...models];
+  const queue = modelQueue(author);
   const retried = new Set<string>();
   const tryAgain = (model: string) => {
     if (!retried.has(model)) {
@@ -247,7 +324,7 @@ export async function POST(request: Request) {
     const model = queue.shift()!;
     const left = deadline - Date.now();
     if (left < 5_000) break;
-    const attempt = await askModel(model, key, messages, referer, AbortSignal.timeout(Math.min(left, PER_MODEL_TIMEOUT_MS)));
+    const attempt = await askModel(model, key, messages, schema, referer, AbortSignal.timeout(Math.min(left, PER_MODEL_TIMEOUT_MS)));
     if ('status' in attempt) {
       console.warn(`[story] ${model}: ${attempt.error}`);
       last = attempt;
@@ -260,7 +337,9 @@ export async function POST(request: Request) {
       return fail(422, reply.reason ? `Moonbeam can't write that one: ${reply.reason}` : 'Try a different spark.');
     }
     // Models sometimes add markdown (*sings*, **bold**); the page shows plain prose.
-    const text = clean(reply.scene || reply.chapter || reply.text || reply.story).replace(/(\*{1,2}|_{1,2})(\S[^*_\n]*?\S|\S)\1/g, '$2').replace(/^#+\s*/gm, '');
+    const text = clean(reply.scene || reply.chapter || reply.text || reply.story)
+      .replace(/(\*{1,2}|_{1,2})(\S[^*_\n]*?\S|\S)\1/g, '$2')
+      .replace(/^#+\s*/gm, '');
     // A real chapter is at least ~35 words. Sometimes a model puts the short "look"
     // description (or nothing) where the chapter should be; ask again instead of showing that.
     const words = text.split(/\s+/).filter(Boolean).length;
@@ -273,10 +352,13 @@ export async function POST(request: Request) {
     }
 
     const ending = sceneNumber >= STORY_LENGTH;
-    const choices = ending ? [] : (reply.choices ?? [])
+    const choices = ending
+      ? []
+      : (reply.choices ?? [])
           // Some models number or bullet their choices ("1.", "A)", "- ", "/ "); the app adds its own letters.
           .map((c) => clean(c, 120).replace(/^\s*(?:[-*/•]+|\(?[A-Ca-c1-3][.):]|\d+[.)])\s*/, ''))
-          .filter(Boolean).slice(0, 3);
+          .filter(Boolean)
+          .slice(0, 3);
     if (!ending && choices.length < 2) {
       last = { status: 502, error: 'The storyteller forgot the choices. Try again.' };
       tryAgain(model);
@@ -285,6 +367,9 @@ export async function POST(request: Request) {
 
     const storyLook = look || clean(reply.look, 300);
     const illustration = clean(reply.illustration, 300) || text.slice(0, 200);
+    const said = clean(reply.mood, 20).toLowerCase();
+    const mood: Mood = ending ? 'sleepy' : (MOODS as readonly string[]).includes(said) ? (said as Mood) : 'cozy';
+    const villain = knownVillain || (author === 'villain' ? clean(reply.villain, 200) : '');
     const result: StoryResponse = {
       title: clean(reply.title, 80) || 'An Untold Tale',
       text,
@@ -292,8 +377,12 @@ export async function POST(request: Request) {
       imageUrl: pictureUrl(illustration, storyLook, seed),
       choices,
       ending,
+      author,
+      mood,
       look: storyLook,
+      villain,
     };
+    console.log(`[story] chapter ${sceneNumber} by ${author} (${model}), mood ${mood}`);
     return Response.json(result);
   }
 

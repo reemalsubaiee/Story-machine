@@ -1,4 +1,4 @@
-import type { Scene } from '@/lib/story';
+import { asksQuestion, type Scene } from '@/lib/story';
 import { MAX_SPEECH_CHARS } from '@/lib/voices';
 
 /** The colour of each choice button, in the order they're shown (see ChoiceColors). */
@@ -33,7 +33,8 @@ export function narrationFor(scene: Scene, page: number, opts: { askChoices: boo
       const lead = i === scene.choices.length - 1 && i > 0 ? 'Or the' : 'The';
       return `${lead} ${BUTTON_NAMES[i] ?? 'next'} button: ${first}.`;
     });
-    parts.push(`What should happen next?\n${said.join('\n')}`);
+    // The chapter usually ends with its own question; only ask one if it doesn’t.
+    parts.push(`${asksQuestion(scene.text) ? '' : 'What should happen next?\n'}${said.join('\n')}`);
   }
 
   if (scene.ending) {

@@ -1,18 +1,15 @@
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import Constants from 'expo-constants';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
+import { apiUrl } from '@/lib/api';
 import type { VoiceId } from '@/lib/voices';
 
 export type NarratorState = 'idle' | 'loading' | 'playing' | 'paused' | 'done';
 
-/** Where /api/speak lives: the same site on the web; the dev server's address on a phone. */
+/** Where /api/speak lives. */
 function speechUrl(text: string, voice: VoiceId) {
-  const query = `/api/speak?${new URLSearchParams({ voice, text })}`;
-  if (Platform.OS === 'web') return query;
-  const host = Constants.expoConfig?.hostUri;
-  return host ? `http://${host}${query}` : query;
+  return apiUrl(`/api/speak?${new URLSearchParams({ voice, text })}`);
 }
 
 /** If no sound has started after this long, something went wrong. */

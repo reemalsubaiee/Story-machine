@@ -6,14 +6,17 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ClipLayer, MakeItMove } from '@/components/moving-picture';
 import { ScenePicture } from '@/components/scene-picture';
 import { NightBackground, PillButton, RoundButton } from '@/components/ui';
 import { ChoiceColors, Colors, Fonts, Radius } from '@/constants/book';
-import { useLibrary, type SavedStory } from '@/lib/library';
-import { STORY_LENGTH, type Scene } from '@/lib/story';
+import { saveProfile, useLibrary, type SavedStory } from '@/lib/library';
+import { asksQuestion, STORY_LENGTH, type Mood, type Scene } from '@/lib/story';
 import { narrationFor } from '@/lib/narration';
 import { useNarrator, type NarratorState } from '@/lib/use-narrator';
+import { useMoodMusic } from '@/lib/use-mood-music';
 import { useStoryWriter } from '@/lib/use-story-writer';
+import { VILLAIN_VOICE } from '@/lib/voices';
 
 const WRITING_LINES = [
   'Luma is dipping her quill in moonlight…',
@@ -45,18 +48,25 @@ export default function StoryReader() {
       })
     : '';
 
+  // The villain’s chapters are read by the villain’s own voice.
+  const voiceFor = shownScene?.author === 'villain' ? VILLAIN_VOICE.id : undefined;
+
+  // Background music that fits the mood of the page on screen, quieter while the narrator talks.
+  const mood: Mood = shownScene ? sceneMood(shownScene) : 'magical';
+  useMoodMusic(ready && story ? mood : undefined, profile.music !== false, narrator.state === 'playing' || narrator.state === 'loading');
+
   useEffect(() => {
     // A new page (a new chapter arrived, or the reader turned the page) while reading aloud: read it.
     if (readAloud && shownScene && lastRead.current !== shownPage) {
       lastRead.current = shownPage;
-      Promise.resolve().then(() => narrator.play(spoken));
+      Promise.resolve().then(() => narrator.play(spoken, voiceFor));
     }
-  }, [readAloud, shownPage, shownScene, spoken, narrator]);
+  }, [readAloud, shownPage, shownScene, spoken, narrator, voiceFor]);
 
   const startReading = () => {
     lastRead.current = shownPage;
     setReadAloud(true);
-    narrator.play(spoken);
+    narrator.play(spoken, voiceFor);
   };
   const stopReading = () => {
     setReadAloud(false);
@@ -85,7 +95,14 @@ export default function StoryReader() {
     <NightBackground>
       <StatusBar style="light" />
       <SafeAreaView style={styles.fill}>
-        <TopBar story={story} page={page} onClose={close} onPage={(p) => setViewing(p === last ? null : p)} />
+        <TopBar
+          story={story}
+          page={page}
+          onClose={close}
+          onPage={(p) => setViewing(p === last ? null : p)}
+          music={profile.music !== false}
+          onMusic={() => saveProfile({ music: profile.music === false })}
+        />
 
         {!scene ? (
           writer.error ? (
@@ -126,7 +143,33 @@ export default function StoryReader() {
   );
 }
 
-function TopBar({ story, page, onClose, onPage }: { story: SavedStory; page: number; onClose: () => void; onPage: (p: number) => void }) {
+/** Older chapters have no mood: the ending is sleepy, the rest cozy. */
+const sceneMood = (scene: Scene): Mood => scene.mood ?? (scene.ending ? 'sleepy' : 'cozy');
+
+const MOOD_LABEL: Record<Mood, string> = {
+  cozy: '🧸 Cozy',
+  magical: '✨ Magical',
+  adventurous: '🧭 Adventurous',
+  mysterious: '🔮 Mysterious',
+  silly: '🤪 Silly',
+  sleepy: '😴 Sleepy',
+};
+
+function TopBar({
+  story,
+  page,
+  onClose,
+  onPage,
+  music,
+  onMusic,
+}: {
+  story: SavedStory;
+  page: number;
+  onClose: () => void;
+  onPage: (p: number) => void;
+  music: boolean;
+  onMusic: () => void;
+}) {
   return (
     <View style={styles.topBar}>
       <RoundButton onPress={onClose} label="Close the story" dark>
@@ -153,7 +196,9 @@ function TopBar({ story, page, onClose, onPage }: { story: SavedStory; page: num
           })}
         </View>
       </View>
-      <View style={styles.topSpacer} />
+      <RoundButton onPress={onMusic} label={music ? 'Turn the music off' : 'Turn the music on'} dark>
+        <Ionicons name={music ? 'musical-notes' : 'volume-mute'} size={21} color={music ? Colors.gold : Colors.moonSoft} />
+      </RoundButton>
     </View>
   );
 }
@@ -186,6 +231,9 @@ function ChapterPage({
   const picked = story.chosen[page];
   // A choice was made but the next chapter isn't here (still writing, failed, or the app was closed meanwhile).
   const waitingForNext = isLatest && !!picked && !scene.ending;
+  // A clip that won’t load any more (they expire after about a week) falls back to the picture.
+  const [brokenClip, setBrokenClip] = useState('');
+  const clipBroken = !!scene.videoUrl && brokenClip === scene.videoUrl;
 
   const picture = (
     <ScenePicture
@@ -193,13 +241,16 @@ function ChapterPage({
       page={page}
       uri={scene.imageUrl}
       caption={scene.illustration}
-      style={wide ? styles.pictureWide : undefined}
-    />
+      style={wide ? styles.pictureWide : undefined}>
+      {!!scene.videoUrl && !clipBroken && <ClipLayer key={scene.videoUrl} url={scene.videoUrl} onError={() => setBrokenClip(scene.videoUrl!)} />}
+    </ScenePicture>
   );
 
   const words = (
     <View style={[styles.words, wide && styles.wordsWide]}>
       {readBar}
+      <MakeItMove storyId={story.id} page={page} scene={scene} again={clipBroken} />
+      <Turn scene={scene} villain={story.villain} />
       <Text style={styles.chapterLabel}>{scene.ending ? '🌙 THE LAST CHAPTER' : `CHAPTER ${page + 1} OF ${STORY_LENGTH}`}</Text>
       {scene.text
         .split(/\n\s*\n|\n/)
@@ -220,7 +271,7 @@ function ChapterPage({
 
       {isLatest && !picked && !scene.ending && (
         <View style={styles.choices}>
-          <Text style={styles.whatNext}>What should happen next?</Text>
+          {!asksQuestion(scene.text) && <Text style={styles.whatNext}>What should happen next?</Text>}
           {scene.choices.map((c, n) => (
             <Pressable
               key={c}
@@ -286,6 +337,31 @@ function ChapterPage({
         {words}
       </View>
     </ScrollView>
+  );
+}
+
+/** Whose turn it was (in hero and villain mode), and the mood the music follows. */
+function Turn({ scene, villain }: { scene: Scene; villain?: string }) {
+  const villainName = (villain || '').split(/[,(]/)[0].trim() || 'The villain';
+  const who =
+    scene.author === 'hero'
+      ? { emoji: '🦸', text: 'The hero’s turn', style: styles.turnHero }
+      : scene.author === 'villain'
+        ? { emoji: '😈', text: `${villainName}’s turn`, style: styles.turnVillain }
+        : null;
+  return (
+    <View style={styles.turnRow}>
+      {who && (
+        <View style={[styles.turn, who.style]}>
+          <Text style={styles.turnText}>
+            {who.emoji} {who.text}
+          </Text>
+        </View>
+      )}
+      <View style={[styles.turn, styles.moodChip]} accessibilityLabel={`Music: ${sceneMood(scene)}`}>
+        <Text style={styles.turnText}>🎵 {MOOD_LABEL[sceneMood(scene)]}</Text>
+      </View>
+    </View>
   );
 }
 
@@ -453,7 +529,12 @@ const styles = StyleSheet.create({
   topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 12 },
   topCenter: { flex: 1, alignItems: 'center', gap: 8 },
   topTitle: { fontFamily: Fonts.title, fontSize: 18, color: Colors.moonlight },
-  topSpacer: { width: 44 },
+  turnRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  turn: { borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  turnHero: { backgroundColor: 'rgba(126, 217, 195, 0.18)', borderWidth: 1, borderColor: 'rgba(126, 217, 195, 0.5)' },
+  turnVillain: { backgroundColor: 'rgba(255, 158, 193, 0.18)', borderWidth: 1, borderColor: 'rgba(255, 158, 193, 0.5)' },
+  moodChip: { backgroundColor: 'rgba(255, 255, 255, 0.08)', borderWidth: 1, borderColor: Colors.nightLine },
+  turnText: { fontFamily: Fonts.bodyExtra, fontSize: 14, color: Colors.moonlight },
   dots: { flexDirection: 'row', gap: 8 },
   dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.18)' },
   dotWritten: { backgroundColor: 'rgba(255,200,87,0.55)' },

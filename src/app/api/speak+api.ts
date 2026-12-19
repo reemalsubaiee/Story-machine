@@ -11,7 +11,7 @@
  * in memory and the browser is told to cache it: reading a chapter again is free.
  */
 
-import { MAX_SPEECH_CHARS, VOICES } from '@/lib/voices';
+import { ALL_VOICES, MAX_SPEECH_CHARS } from '@/lib/voices';
 
 /** eleven_v3 is ElevenLabs' most expressive, human-sounding model. Set ELEVENLABS_MODEL to use another. */
 const DEFAULT_MODEL = 'eleven_v3';
@@ -45,13 +45,14 @@ export async function GET(request: Request) {
   if (!key) return fail(503, "Reading aloud isn't set up yet: the ElevenLabs key is missing on the server.");
 
   const url = new URL(request.url);
-  const voice = VOICES.find((v) => v.id === url.searchParams.get('voice'))?.id ?? VOICES[0].id;
+  const voice = ALL_VOICES.find((v) => v.id === url.searchParams.get('voice'))?.id ?? ALL_VOICES[0].id;
   const text = (url.searchParams.get('text') ?? '').replace(/\s+\n/g, '\n').trim();
   if (text.length < 2) return fail(400, 'Nothing to read.');
   if (text.length > MAX_SPEECH_CHARS) return fail(400, 'That is too long to read in one go.');
 
   const model = process.env.ELEVENLABS_MODEL || DEFAULT_MODEL;
   const cacheKey = `${model}|${voice}|${text}`;
+  console.log(`[speak] ${ALL_VOICES.find((v) => v.id === voice)?.name}, ${text.length} characters`);
   const kept = cache.get(cacheKey);
   if (kept) return sendAudio(kept);
 

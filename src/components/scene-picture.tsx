@@ -1,8 +1,10 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { Colors, Fonts } from '@/constants/book';
+import { apiUrl } from '@/lib/api';
 import { getPicture, keepPicture } from '@/lib/library';
 
 type Picture =
@@ -31,13 +33,20 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * our /api/picture route. When the illustrator is busy, the route answers "come back in
  * N seconds" (HTTP 429 with Retry-After), so we wait and ask again with a countdown.
  */
-function usePicture(storyId: string, page: number, uri: string, attempt: number): Picture {
+/** The same picture prompt with another seed, for "Paint it again". */
+function withNewSeed(uri: string, repaint: number) {
+  if (!repaint) return uri;
+  return uri.replace(/([?&]seed=)(\d+)/, (_, key: string, seed: string) => `${key}${Number(seed) + repaint * 7919}`);
+}
+
+function usePicture(storyId: string, page: number, uri: string, attempt: number, repaint: number): Picture {
   const [picture, setPicture] = useState<Picture>({ state: 'painting' });
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const kept = await getPicture(storyId, page);
+      // A repaint skips the copy on this device and paints a new one.
+      const kept = repaint ? undefined : await getPicture(storyId, page);
       if (kept) {
         if (!cancelled) setPicture({ state: 'done', src: kept });
         return;
@@ -45,7 +54,8 @@ function usePicture(storyId: string, page: number, uri: string, attempt: number)
       for (let waits = 0; waits <= MAX_WAITS && !cancelled; waits++) {
         setPicture({ state: 'painting' });
         try {
-          const res = await fetch(uri);
+          const address = withNewSeed(uri, repaint);
+          const res = await fetch(address.startsWith('/') ? apiUrl(address) : address);
           if (res.ok && (res.headers.get('content-type') ?? '').startsWith('image/')) {
             const src = await toDataUri(await res.blob());
             keepPicture(storyId, page, src);
@@ -70,7 +80,7 @@ function usePicture(storyId: string, page: number, uri: string, attempt: number)
     return () => {
       cancelled = true;
     };
-  }, [storyId, page, uri, attempt]);
+  }, [storyId, page, uri, attempt, repaint]);
 
   return picture;
 }
@@ -82,20 +92,35 @@ export function ScenePicture({
   uri,
   caption,
   style,
+  children,
 }: {
   storyId: string;
   page: number;
   uri: string;
   caption: string;
   style?: StyleProp<ViewStyle>;
+  /** Drawn over the finished picture (the moving clip). */
+  children?: ReactNode;
 }) {
   const [attempt, setAttempt] = useState(0);
-  const picture = usePicture(storyId, page, uri, attempt);
+  const [repaint, setRepaint] = useState(0);
+  const picture = usePicture(storyId, page, uri, attempt, repaint);
 
   return (
     <View style={[styles.frame, style]} accessibilityLabel={`Picture: ${caption}`} accessible>
       {picture.state === 'done' && (
         <Image source={{ uri: picture.src }} style={StyleSheet.absoluteFill} contentFit="cover" transition={700} />
+      )}
+      {picture.state === 'done' && children}
+      {picture.state === 'done' && (
+        <Pressable
+          onPress={() => setRepaint((n) => n + 1)}
+          accessibilityRole="button"
+          accessibilityLabel="Paint this picture again"
+          hitSlop={8}
+          style={({ pressed }) => [styles.repaint, pressed && { opacity: 0.7 }]}>
+          <Ionicons name="brush" size={18} color={Colors.moonlight} />
+        </Pressable>
       )}
 
       {(picture.state === 'painting' || picture.state === 'resting') && (
@@ -143,6 +168,17 @@ const styles = StyleSheet.create({
   brush: { fontSize: 34 },
   note: { fontFamily: Fonts.bodyBold, color: Colors.moonlight, fontSize: 16, textAlign: 'center' },
   prompt: { fontFamily: Fonts.body, color: Colors.moonSoft, fontSize: 13, textAlign: 'center', opacity: 0.85, maxWidth: 440 },
+  repaint: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(27, 26, 61, 0.55)',
+  },
   retry: { borderWidth: 2, borderColor: Colors.gold, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 9 },
   retryText: { fontFamily: Fonts.bodyExtra, color: Colors.gold, fontSize: 15 },
 });

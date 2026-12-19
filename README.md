@@ -1,11 +1,14 @@
 # Moonbeam ✦ bedtime stories
 
-A choose-your-own-adventure **bedtime story** app for kids (ages 3–8) and their parents. Give Luma the owl a little spark (a character, a place, a feeling or a first line) and two AIs work together:
+A choose-your-own-adventure **bedtime story** app for kids (ages 3–8) and their parents. Give Luma the owl a little spark (a character, a place, a feeling or a first line), typed or **said out loud**, and several AIs work together:
 
+- **The listener** ([Groq](https://groq.com), Whisper) turns a spoken idea into text. Hold the microphone button, describe the story you want, let go, and your words become the spark.
 - **The writer** (a free AI model on [OpenRouter](https://openrouter.ai)) writes a gentle 5-chapter story, one chapter at a time. Your child can be the hero. Each chapter ends with three choices, and the story gets calmer and sleepier until a cozy "goodnight" ending.
+- **Hero vs villain** (on by default): two different AI models take turns. The hero's storyteller writes chapters 1, 3 and 5; the villain's storyteller invents a cheeky, never-scary villain and writes chapters 2 and 4, each with its own hidden instructions. By the end, the villain becomes a friend.
 - **The illustrator** ([Replicate](https://replicate.com), FLUX Schnell) paints a picture for every chapter from a one-line prompt the writer adds. Without Replicate credit it falls back to [Pollinations](https://pollinations.ai) (free, slower).
-
-- **The narrator** ([ElevenLabs](https://elevenlabs.io), eleven_v3) reads every chapter aloud in a warm, human voice when you tap **Read it to me**, including the choices ("the yellow button: …"), so children who can't read yet can still choose. Once it's on, each new chapter is read as soon as it arrives.
+- **The narrator** ([ElevenLabs](https://elevenlabs.io), eleven_v3) reads every chapter aloud in a warm, human voice when you tap **Read it to me**, including the choices ("the yellow button: …"), so children who can't read yet can still choose. The villain's chapters are read by a different, trickster voice.
+- **The music**: the writer also names each chapter's mood (cozy, magical, adventurous, mysterious, silly or sleepy), and soft looping background music to match plays under the story, turning itself down while the narrator reads.
+- **Make it move** ([Higgsfield](https://higgsfield.ai), Kling 3.0): turns a chapter's picture into a 5-second moving clip that plays in place of the picture.
 
 Built with Expo (React Native), so it runs on the web, tablets and phones.
 
@@ -15,8 +18,8 @@ Built with Expo (React Native), so it runs on the web, tablets and phones.
 | --- | --- |
 | **Welcome** (first visit) | Three pages that introduce Luma, then ask for the child's first name (optional) |
 | **Home** | "Hi, Emma!", a big *Create a new story* card, *Continue your story*, and four story ideas for tonight |
-| **Create** | Pick a spark type, type an idea (or *Surprise me*), choose whether the child stars in it |
-| **Story** | A night-sky reader: one chapter per page, a picture, big text, **Read it to me**, colourful choice buttons, page dots to flip back |
+| **Create** | Pick a spark type, **hold to talk** or type an idea (or *Surprise me*), choose whether the child stars in it and whether a villain joins |
+| **Story** | A night-sky reader: one chapter per page, a picture (or moving clip) with a brush button to repaint it, whose turn it was, the mood, **Read it to me**, colourful choice buttons, a music on/off button, page dots to flip back |
 | **Library** | Every story made on this device, finished or not, to read again |
 | **Profile** | Change the child's name, choose the narrator's voice (Matilda or George, with a sample), notes for grown-ups |
 
@@ -26,18 +29,25 @@ Stories and their pictures are saved only on the device (AsyncStorage / the brow
 
 ```
 App
- ├─ POST /api/story    → src/app/api/story+api.ts   → OpenRouter (:free model)
- │                        hidden bedtime-storyteller instructions; returns chapter + choices + picture prompt
+ ├─ POST /api/listen   → src/app/api/listen+api.ts  → Groq (whisper-large-v3-turbo)
+ │                        the spoken idea → text
+ ├─ POST /api/story    → src/app/api/story+api.ts   → OpenRouter (:free models)
+ │                        hidden instructions (solo, hero or villain); returns chapter + choices
+ │                        + picture prompt + mood (+ the villain)
  ├─ GET  /api/picture  → src/app/api/picture+api.ts → Replicate (falls back to Pollinations)
  │                        paints the picture prompt, returns the image
- └─ GET  /api/speak    → src/app/api/speak+api.ts   → ElevenLabs (eleven_v3, streamed)
-                          reads a chapter aloud; the voice starts in about a second
+ ├─ GET  /api/speak    → src/app/api/speak+api.ts   → ElevenLabs (eleven_v3, streamed)
+ │                        reads a chapter aloud; the voice starts in about a second
+ └─ POST/GET /api/video → src/app/api/video+api.ts  → Higgsfield (Kling 3.0 image-to-video)
+                          uploads the picture, starts a clip, then reports when it's ready
 ```
 
-- Keys stay on the server. The app only talks to its own two routes.
-- **Free models get busy**, so the server tries several in order, and asks again if a model writes something unusable.
+- Keys stay on the server. The app only talks to its own routes.
+- **Free models get busy**, so the server tries several in order, and asks again if a model writes something unusable. The villain's storyteller starts with different models from the hero's (GLM, then Gemma) and only uses the hero's model if every other one is busy. The app itself never shows model names.
 - **Every picture matches.** The first chapter also describes how the hero and world look, and that description, one shared seed and one art style go into every picture of the story.
 - **Pollinations' free tier** paints one image every 45 seconds; meanwhile the page shows "Luma is resting her paintbrush" with a countdown.
+- **The music is original.** `scripts/make-music.mjs` composes the six looping pieces in `assets/audio` from simple synthesized instruments (pads, music-box bells, plucks, a soft drum): `node scripts/make-music.mjs` rebuilds them.
+- **Moving clips** take a minute or two. Leaving the page is fine: the app keeps waiting and saves the clip on the page. Higgsfield keeps clips for about a week; after that the page shows the picture again with *Make it move again*.
 
 ## Setup
 
@@ -53,11 +63,14 @@ App
    OPENROUTER_API_KEY=your-openrouter-key
    REPLICATE_API_TOKEN=your-replicate-token
    ELEVENLABS_API_KEY=your-elevenlabs-key
+   GROQ_API_KEY=your-groq-key
+   HIGGSFIELD_API_KEY=your-higgsfield-key-id
+   HIGGSFIELD_API_SECRET=your-higgsfield-key-secret
    ```
 
-   The ElevenLabs key only needs the Text to Speech permission. Spoken audio uses ElevenLabs credits (about one credit per character), so each chapter's audio is cached for replays.
-
-   Replicate needs billing set up on your account (replicate.com → Account → Billing). Until then pictures come from Pollinations.
+   - The ElevenLabs key only needs the Text to Speech permission. Spoken audio uses ElevenLabs credits (about one credit per character), so each chapter's audio is cached for replays.
+   - Replicate needs billing set up on your account (replicate.com → Account → Billing). Until then pictures come from Pollinations.
+   - Higgsfield keys come from console.higgsfield.ai, in two parts (an ID and a secret). It's pay-as-you-go: each finished clip is charged to the account's balance (failed clips are not). Without a key, *Make it move* says it isn't set up yet and everything else works.
 
 3. Start it:
 
@@ -65,7 +78,7 @@ App
    npm run web
    ```
 
-   Then open http://localhost:8081. For phones, run `npm start` and scan the QR code with Expo Go.
+   Then open http://localhost:8081. For phones, run `npm start` and scan the QR code with Expo Go. Hold-to-talk asks for the microphone the first time.
 
 ## The app's own artwork
 
@@ -85,11 +98,17 @@ or just some: `node scripts/make-art.mjs --only=home-hero,welcome-2`.
 | `src/app/welcome.tsx` | The three welcome pages |
 | `src/app/(tabs)/` | Home, Create, Library and Profile, with the floating tab bar |
 | `src/app/story/[id].tsx` | The story reader |
-| `src/app/api/story+api.ts` | The writer: hidden instructions, OpenRouter call, model fallback |
+| `src/app/api/listen+api.ts` | The listener: Groq Whisper speech-to-text |
+| `src/app/api/story+api.ts` | The writers: hidden instructions (solo, hero, villain), OpenRouter call, model fallback, mood |
 | `src/app/api/picture+api.ts` | The illustrator: Replicate, with Pollinations as a fallback |
 | `src/app/api/speak+api.ts` | The narrator: ElevenLabs speech, streamed |
-| `src/lib/narration.ts`, `src/lib/use-narrator.ts` | What the narrator says for a page, and the audio player |
-| `src/lib/library.ts` | Saved stories, the child's name, and saved pictures |
+| `src/app/api/video+api.ts` | The animator: Higgsfield picture-to-video |
+| `src/lib/use-spark-listener.ts`, `src/components/talk-button.tsx` | Hold-to-talk recording and its button |
+| `src/lib/narration.ts`, `src/lib/use-narrator.ts`, `src/lib/voices.ts` | What the narrator says for a page, the audio player, and the voices |
+| `src/lib/use-mood-music.ts`, `scripts/make-music.mjs`, `assets/audio/` | The mood music player, its composer, and the six pieces |
+| `src/components/moving-picture.tsx` | *Make it move* and the clip player |
+| `src/lib/library.ts` | Saved stories, the child's name, settings and saved pictures |
 | `src/lib/use-story-writer.ts` | Asks for each next chapter and saves it |
+| `src/lib/api.ts` | The address of the server routes (the dev server's, on a phone) |
 | `src/components/` | Buttons, backgrounds, the chapter picture, story covers |
 | `src/constants/book.ts` | Colours, fonts and shapes of the Moonbeam look |

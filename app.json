@@ -36,10 +36,11 @@
       [
         "expo-audio",
         {
-          "microphonePermission": false,
-          "recordAudioAndroid": false
+          "microphonePermission": "Allow $(PRODUCT_NAME) to hear your story idea when you hold the microphone button.",
+          "recordAudioAndroid": true
         }
-      ]
+      ],
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": false,

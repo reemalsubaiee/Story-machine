@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { apiUrl } from '@/lib/api';
 import { getStory, updateStory, type SavedStory } from '@/lib/library';
 import type { StoryRequest, StoryResponse } from '@/lib/story';
 
@@ -14,10 +15,12 @@ async function writeNext(story: SavedStory): Promise<string | null> {
     childName: story.childName || undefined,
     seed: story.seed,
     look: story.look || undefined,
+    duel: !!story.duel,
+    villain: story.villain || undefined,
     pages: story.scenes.map((s, i) => ({ text: s.text, choice: story.chosen[i] })).filter((p) => p.choice),
   };
   try {
-    const res = await fetch('/api/story', {
+    const res = await fetch(apiUrl('/api/story'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -28,6 +31,7 @@ async function writeNext(story: SavedStory): Promise<string | null> {
     updateStory(story.id, {
       title: latest.title || data.title || 'A Bedtime Story',
       look: latest.look || data.look || '',
+      villain: latest.villain || data.villain || '',
       scenes: [...latest.scenes, data as StoryResponse],
     });
     return null;

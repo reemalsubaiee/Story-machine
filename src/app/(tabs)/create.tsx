@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { TalkButton } from '@/components/talk-button';
 import { Logo, PillButton, SkyBackground } from '@/components/ui';
 import { Colors, Fonts, Radius, Shadow } from '@/constants/book';
 import { createStory, useLibrary } from '@/lib/library';
@@ -43,12 +44,13 @@ export default function Create() {
   const [kind, setKind] = useState<SparkKind>('character');
   const [spark, setSpark] = useState('');
   const [starring, setStarring] = useState(true);
+  const [duel, setDuel] = useState(true);
   const chosen = SPARK_KINDS.find((k) => k.kind === kind)!;
   const ready = spark.trim().length >= 2;
 
   const begin = () => {
     if (!ready) return;
-    const story = createStory(spark.trim(), kind, starring ? profile.childName : '');
+    const story = createStory(spark.trim(), kind, starring ? profile.childName : '', duel);
     setSpark('');
     router.push(`/story/${story.id}`);
   };
@@ -99,6 +101,8 @@ export default function Create() {
               </View>
 
               <Text style={styles.step}>2 · {chosen.hint}</Text>
+              <TalkButton onText={setSpark} />
+              <Text style={styles.or}>or type it</Text>
               <TextInput
                 value={spark}
                 onChangeText={setSpark}
@@ -137,6 +141,20 @@ export default function Create() {
                   />
                 </View>
               )}
+
+              <View style={[styles.starRow, styles.duelRow]}>
+                <View style={styles.starText}>
+                  <Text style={styles.starTitle}>🦸 Hero vs 😈 villain</Text>
+                  <Text style={styles.starSub}>Two different AIs take turns: one writes the hero, one writes a cheeky (never scary) villain.</Text>
+                </View>
+                <Switch
+                  value={duel}
+                  onValueChange={setDuel}
+                  trackColor={{ true: Colors.primary, false: Colors.line }}
+                  thumbColor="#FFFFFF"
+                  accessibilityLabel="Hero versus villain: two storytellers take turns"
+                />
+              </View>
 
               <PillButton
                 label="Create the story"
@@ -195,6 +213,7 @@ const styles = StyleSheet.create({
     minHeight: 110,
     textAlignVertical: 'top',
   },
+  or: { fontFamily: Fonts.bodyBold, fontSize: 14, color: Colors.inkSoft, marginBottom: 8 },
   surprise: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingVertical: 12 },
   surpriseText: { fontFamily: Fonts.bodyExtra, color: Colors.primary, fontSize: 15 },
   starRow: {
@@ -206,6 +225,7 @@ const styles = StyleSheet.create({
     padding: 14,
     marginTop: 4,
   },
+  duelRow: { backgroundColor: Colors.primarySoft, marginTop: 10 },
   starText: { flex: 1 },
   starTitle: { fontFamily: Fonts.bodyExtra, fontSize: 16, color: Colors.ink },
   starSub: { fontFamily: Fonts.body, fontSize: 14, color: Colors.inkSoft },
