@@ -4,10 +4,16 @@
 //   node scripts/make-art.mjs --redo     paints them all again
 //   node scripts/make-art.mjs --only=home-hero,welcome-2   paints just these again
 //
-// With REPLICATE_API_TOKEN in .env.local it uses Replicate (FLUX Schnell, better quality).
-// Without it, it uses Pollinations (free, about one picture a minute).
+// Painters: Higgsfield Z-Image Turbo (HIGGSFIELD_API_KEY and HIGGSFIELD_API_SECRET in .env.local,
+// about $0.015 a picture), tried a few times with different seeds, then Replicate
+// (REPLICATE_API_TOKEN). There is deliberately no free painter: the free ones paint realistic,
+// odd-looking faces, and all of Moonbeam's art must be in the cartoon style. A picture that
+// can't be painted is left as it was.
 import fs from 'node:fs';
 import path from 'node:path';
+
+import jpeg from 'jpeg-js';
+import { PNG } from 'pngjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, 'assets', 'images', 'art');
@@ -18,16 +24,22 @@ const onlyArg = process.argv.find((a) => a.startsWith('--only='));
 const only = onlyArg ? onlyArg.slice(7).split(',') : null;
 
 const env = fs.existsSync(path.join(root, '.env.local')) ? fs.readFileSync(path.join(root, '.env.local'), 'utf8') : '';
-const token = (process.env.REPLICATE_API_TOKEN || env.match(/^REPLICATE_API_TOKEN=(.*)$/m)?.[1] || '').trim();
+const setting = (name) => (process.env[name] || env.match(new RegExp(`^${name}=(.*)$`, 'm'))?.[1] || '').trim();
+const token = setting('REPLICATE_API_TOKEN');
+const hfKey = setting('HIGGSFIELD_API_KEY');
+const hfSecret = setting('HIGGSFIELD_API_SECRET');
 
 const LUMA =
-  'a tiny adorable round fluffy baby owl mascot with huge sparkly dark eyes and a happy smile, soft lavender and periwinkle feathers, cream belly, little pink cheeks, wearing a small sleepy nightcap with a golden star';
+  'Luma, a tiny round fluffy baby owl with two little pointed ear tufts, a round owl face, a small orange beak, small black dot eyes, rosy cheeks, soft lavender feathers and a sleepy nightcap with a golden star';
+// The same style as the story pictures (src/lib/art-style.ts): change both together.
 const STYLE =
-  "whimsical children's picture book illustration, soft pastel colors, dreamy glow, painterly, highly detailed, cute, cozy, no text, no words, no letters";
+  "cute 2D cartoon picture book illustration, soft flat colors with gouache and colored-pencil texture, round faces with small black dot eyes, rosy cheeks and tiny smiles, chubby rounded characters, pastel blues, creams and pinks, warm cozy glowing light, no text";
+// Higgsfield fails on prompts much longer than this.
+const MAX_PROMPT_CHARS = 850;
 
 // [file name, aspect ratio, width, height, prompt]
 const ART = [
-  ['home-hero', '4:5', 896, 1120, `wide dreamy landscape: a big soft pastel twilight sky with pink clouds filling the top half, below it a grassy hill with white daisies and seaside cliffs; in the lower middle, small in the picture, ${LUMA}, smiling happily with wings open, standing on a mossy rock, ${STYLE}`],
+  ['home-hero', '3:4', 896, 1120, `wide dreamy landscape: a big soft pastel twilight sky with pink clouds filling the top half, below it a grassy hill with white daisies and seaside cliffs; in the lower middle, small in the picture, ${LUMA}, smiling happily with wings open, standing on a mossy rock, ${STYLE}`],
   ['welcome-1', '2:3', 768, 1152, `${LUMA}, sitting and reading a glowing open storybook in a cozy old library, floating golden stars and sparkles rising from the book, warm candle light, ${STYLE}`],
   ['welcome-2', '2:3', 768, 1152, `${LUMA}, small in the picture, standing on a winding stone path in an enchanted forest that splits in two towards a little fairytale castle, soft morning light, ${STYLE}`],
   ['welcome-3', '2:3', 768, 1152, `${LUMA}, curled up asleep on a fluffy pillow next to a sleeping child tucked in bed, big window with a crescent moon and stars, deep blue night, warm nightlight glow, ${STYLE}`],
@@ -38,6 +50,30 @@ const ART = [
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Higgsfield Z-Image Turbo: sends the job, waits, and returns a JPEG (it paints PNGs). */
+async function withHiggsfield(prompt, aspect, seed = 7) {
+  const auth = `Key ${hfKey}:${hfSecret}`;
+  const res = await fetch('https://api.higgsfield.ai/z-image/turbo', {
+    method: 'POST',
+    headers: { Authorization: auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt, aspect_ratio: aspect, resolution: '1k', seed }),
+  });
+  if (!res.ok) throw new Error(`Higgsfield answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const job = await res.json();
+  for (let i = 0; i < 90; i++) {
+    await sleep(2000);
+    const state = await (await fetch(job.status_url, { headers: { Authorization: auth } })).json();
+    if (state.status === 'completed') {
+      const bytes = Buffer.from(await (await fetch(state.images?.[0]?.url ?? state.image?.url)).arrayBuffer());
+      if (bytes[1] !== 0x50) return bytes; // already not a PNG
+      const png = PNG.sync.read(bytes);
+      return Buffer.from(jpeg.encode({ data: png.data, width: png.width, height: png.height }, 88).data);
+    }
+    if (['failed', 'nsfw', 'canceled'].includes(state.status)) throw new Error(`Higgsfield: ${state.status}`);
+  }
+  throw new Error('Higgsfield took too long');
+}
 
 async function withReplicate(prompt, aspect) {
   const res = await fetch('https://api.replicate.com/v1/models/black-forest-labs/flux-schnell/predictions', {
@@ -56,20 +92,14 @@ async function withReplicate(prompt, aspect) {
   return Buffer.from(await (await fetch(url)).arrayBuffer());
 }
 
-async function withPollinations(prompt, w, h) {
-  for (let tries = 0; tries < 8; tries++) {
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${w}&height=${h}&seed=${700 + tries}&nologo=true`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(120000) });
-    if (res.ok && (res.headers.get('content-type') || '').startsWith('image/')) return Buffer.from(await res.arrayBuffer());
-    const wait = Number(res.headers.get('retry-after')) || 15;
-    console.log(`  busy, waiting ${wait}s`);
-    await sleep((wait + 2) * 1000);
-  }
-  throw new Error('Pollinations stayed busy');
-}
 
-console.log(token ? 'Painting with Replicate…' : 'Painting with Pollinations (free, slow)…');
-for (const [name, aspect, w, h, prompt] of ART) {
+if (!(hfKey && hfSecret) && !token) {
+  console.log('No painter set up: add HIGGSFIELD_API_KEY and HIGGSFIELD_API_SECRET (or REPLICATE_API_TOKEN) to .env.local.');
+  process.exit(1);
+}
+console.log(hfKey && hfSecret ? 'Painting with Higgsfield…' : 'Painting with Replicate…');
+for (const [name, aspect, w, h, fullPrompt] of ART) {
+  const prompt = fullPrompt.length > MAX_PROMPT_CHARS ? fullPrompt.slice(0, MAX_PROMPT_CHARS) : fullPrompt;
   const file = path.join(out, `${name}.jpg`);
   if (only && !only.includes(name)) continue;
   if (fs.existsSync(file) && !redo && !only) {
@@ -78,17 +108,28 @@ for (const [name, aspect, w, h, prompt] of ART) {
   }
   try {
     let image = null;
-    if (token) {
+    // A Higgsfield job sometimes fails for one seed; try a few.
+    for (const seed of hfKey && hfSecret ? [7, 21, 42] : []) {
+      try {
+        image = await withHiggsfield(prompt, aspect, seed);
+        break;
+      } catch (e) {
+        console.log(`  Higgsfield couldn't paint with seed ${seed} (${String(e).slice(0, 120)})`);
+      }
+    }
+    if (!image && token) {
       try {
         image = await withReplicate(prompt, aspect);
       } catch (e) {
-        console.log(`  Replicate couldn't paint (${String(e).slice(0, 120)}); using Pollinations`);
+        console.log(`  Replicate couldn't paint (${String(e).slice(0, 120)})`);
       }
     }
-    const free = !image;
-    fs.writeFileSync(file, image ?? (await withPollinations(prompt, w, h)));
+    if (!image) {
+      console.log('not painted (kept the old picture):', name);
+      continue;
+    }
+    fs.writeFileSync(file, image);
     console.log('saved', name);
-    if (free) await sleep(47000); // the free limit: one picture every 45 seconds
   } catch (e) {
     console.log('failed', name, String(e));
   }

@@ -5,7 +5,7 @@ A choose-your-own-adventure **bedtime story** app for kids (ages 3–8) and thei
 - **The listener** ([Groq](https://groq.com), Whisper) turns a spoken idea into text. Hold the microphone button, describe the story you want, let go, and your words become the spark.
 - **The writer** (a free AI model on [OpenRouter](https://openrouter.ai)) writes a gentle 5-chapter story, one chapter at a time. Your child can be the hero. Each chapter ends with three choices, and the story gets calmer and sleepier until a cozy "goodnight" ending.
 - **Hero vs villain** (on by default): two different AI models take turns. The hero's storyteller writes chapters 1, 3 and 5; the villain's storyteller invents a cheeky, never-scary villain and writes chapters 2 and 4, each with its own hidden instructions. By the end, the villain becomes a friend.
-- **The illustrator** ([Replicate](https://replicate.com), FLUX Schnell) paints a picture for every chapter from a one-line prompt the writer adds. Without Replicate credit it falls back to [Pollinations](https://pollinations.ai) (free, slower).
+- **The illustrator** ([Higgsfield](https://higgsfield.ai), Z-Image Turbo, about $0.015 a picture) paints a picture for every chapter from a one-line prompt the writer adds, in one cozy 2D cartoon picture-book style with simple dot-eyed faces (`src/lib/art-style.ts`; the moving clips and the app's own artwork use it too). If Higgsfield can't paint, [Replicate](https://replicate.com) (FLUX Schnell) steps in; there is deliberately no free painter, because the free ones paint realistic, odd-looking faces. Every picture has a brush button to paint it again.
 - **The narrator** ([ElevenLabs](https://elevenlabs.io), eleven_v3) reads every chapter aloud in a warm, human voice when you tap **Read it to me**, including the choices ("the yellow button: …"), so children who can't read yet can still choose. The villain's chapters are read by a different, trickster voice. When ElevenLabs can't read (most often because the month's characters are used up), **Groq's Orpheus voice** reads instead (free, about 4–5 chapters a day), and after that the **device's own built-in voice** (free, no limits, more robotic), with a small note saying so.
 - **The music**: the writer also names each chapter's mood (cozy, magical, adventurous, mysterious, silly or sleepy), and soft looping background music to match plays under the story, turning itself down while the narrator reads.
 - **Make it move** ([Higgsfield](https://higgsfield.ai), Kling 2.5 Turbo Standard, about $0.16 a clip): turns a chapter's picture into a 5-second moving clip with a still camera and small, gentle movements. It plays on an endless loop in place of the picture, fading softly back into the picture at the end of each pass so the loop never jumps.
@@ -34,7 +34,8 @@ App
  ├─ POST /api/story    → src/app/api/story+api.ts   → OpenRouter (:free models)
  │                        hidden instructions (solo, hero or villain); returns chapter + choices
  │                        + picture prompt + mood (+ the villain)
- ├─ GET  /api/picture  → src/app/api/picture+api.ts → Replicate (falls back to Pollinations)
+ ├─ GET  /api/picture  → src/app/api/picture+api.ts → Higgsfield Z-Image Turbo, then Replicate,
+ │                        prompts kept under 850 characters; PNGs shrunk to 960-wide JPEGs
  │                        paints the picture prompt, returns the image
  ├─ GET  /api/speak    → src/app/api/speak+api.ts   → ElevenLabs (eleven_v3, streamed),
  │                        then Groq Orpheus (WAV, 200 characters a piece, joined);
@@ -46,7 +47,7 @@ App
 - Keys stay on the server. The app only talks to its own routes.
 - **Free models get busy**, so the server tries several in order, and asks again if a model writes something unusable. If every free model fails within 45 seconds, a cheap paid **backup** (Mistral Nemo, about $0.0001 a chapter from the OpenRouter credit) writes the chapter instead; set `OPENROUTER_BACKUP_MODEL=none` to stay free-only. If even that fails, the server goes round the free models again, and the app quietly asks once more before showing a message. The villain's storyteller starts with different models from the hero's (GLM, then Gemma) and only uses the hero's model if every other one is busy. The app itself never shows model names.
 - **Every picture matches.** The first chapter also describes how the hero and world look, and that description, one shared seed and one art style go into every picture of the story.
-- **Pollinations' free tier** paints one image every 45 seconds; meanwhile the page shows "Luma is resting her paintbrush" with a countdown.
+- **If no painter can paint just now**, the page shows "The magic paintbrush is resting" with a countdown and asks again.
 - **The music is original.** `scripts/make-music.mjs` composes the six looping pieces in `assets/audio` from simple synthesized instruments (pads, music-box bells, plucks, a soft drum): `node scripts/make-music.mjs` rebuilds them.
 - **Moving clips** take a minute or two. Leaving the page is fine: the app keeps waiting and saves the clip on the page. Higgsfield keeps clips for about a week; after that the page shows the picture again with *Make it move again*.
 
@@ -71,7 +72,7 @@ App
 
    - The ElevenLabs key only needs the Text to Speech permission. Spoken audio uses ElevenLabs credits (about one credit per character), so each chapter's audio is cached for replays.
    - The Groq key also gives the backup voice, Canopy Labs' Orpheus. Its terms must be accepted once by the Groq account owner, at console.groq.com/playground?model=canopylabs%2Forpheus-v1-english. Its free limits are small (about 3,600 characters a day).
-   - Replicate needs billing set up on your account (replicate.com → Account → Billing). Until then pictures come from Pollinations.
+   - The Higgsfield key also paints the pictures (about $0.015 each). Replicate is an optional backup painter and needs billing set up (replicate.com → Account → Billing).
    - Higgsfield keys come from console.higgsfield.ai, in two parts (an ID and a secret). It's pay-as-you-go: each finished clip is charged to the account's balance (failed clips are not). Without a key, *Make it move* says it isn't set up yet and everything else works.
 
 3. Start it:
@@ -84,7 +85,7 @@ App
 
 ## The app's own artwork
 
-Luma and the other pictures in `assets/images/art` were painted by AI with `scripts/make-art.mjs`. Once Replicate has credit, repaint them all in better quality:
+Luma and the other pictures in `assets/images/art` were painted by Higgsfield in the same cartoon style with `scripts/make-art.mjs`. To repaint them all:
 
 ```
 node scripts/make-art.mjs --redo
@@ -102,7 +103,7 @@ or just some: `node scripts/make-art.mjs --only=home-hero,welcome-2`.
 | `src/app/story/[id].tsx` | The story reader |
 | `src/app/api/listen+api.ts` | The listener: Groq Whisper speech-to-text |
 | `src/app/api/story+api.ts` | The writers: hidden instructions (solo, hero, villain), OpenRouter call, model fallback, mood |
-| `src/app/api/picture+api.ts` | The illustrator: Replicate, with Pollinations as a fallback |
+| `src/app/api/picture+api.ts`, `src/lib/art-style.ts` | The illustrator (Higgsfield, then Replicate) and Moonbeam's one art style |
 | `src/app/api/speak+api.ts` | The narrator: ElevenLabs speech, streamed |
 | `src/app/api/video+api.ts` | The animator: Higgsfield picture-to-video |
 | `src/lib/use-spark-listener.ts`, `src/components/talk-button.tsx` | Hold-to-talk recording and its button |

@@ -31,6 +31,7 @@ import {
   type StoryRequest,
   type StoryResponse,
 } from '@/lib/story';
+import { ART_STYLE } from '@/lib/art-style';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
@@ -76,9 +77,6 @@ function backupModel(): string | null {
   return chosen || DEFAULT_BACKUP_MODEL;
 }
 
-/** Every picture gets the same style, so the story looks like one picture book. */
-const ART_STYLE =
-  "whimsical children's picture book illustration, soft pastel colors, cute rounded characters with simple sweet faces, small friendly eyes and gentle smiles, dreamy glow, cozy, gentle light, painterly, no text, no words";
 
 // A small per-visitor limit, so the key can't be drained by one person.
 const LIMIT = 12;
@@ -208,7 +206,7 @@ function pictureUrl(illustration: string, look: string, seed: number): string {
     .map((part) => part.replace(/[.\s]+$/, ''))
     .filter(Boolean)
     .join('. ')
-    .slice(0, 900);
+    .slice(0, 1200);
   return `/api/picture?${new URLSearchParams({ prompt, seed: String(seed) })}`;
 }
 

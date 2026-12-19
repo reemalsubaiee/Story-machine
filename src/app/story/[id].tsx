@@ -122,7 +122,6 @@ export default function StoryReader() {
               <ReadAloudBar
                 state={narrator.state}
                 error={narrator.error}
-                backup={narrator.backup}
                 onStart={startReading}
                 onPause={narrator.pause}
                 onResume={narrator.resume}
@@ -367,13 +366,9 @@ function Turn({ scene, villain }: { scene: Scene; villain?: string }) {
 }
 
 /** "Read it to me", and play / pause / stop while the narrator reads. */
-/** Shown while the device’s own voice reads instead of the storyteller’s voice. */
-const BACKUP_NOTE = '📱 Reading with this device’s own voice: the storyteller’s voice has used up this month’s reading time.';
-
 function ReadAloudBar({
   state,
   error,
-  backup,
   onStart,
   onPause,
   onResume,
@@ -381,8 +376,6 @@ function ReadAloudBar({
 }: {
   state: NarratorState;
   error: string;
-  /** The device’s own voice is standing in for ElevenLabs. */
-  backup: boolean;
   onStart: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -400,7 +393,6 @@ function ReadAloudBar({
           <Text style={styles.readText}>Read it to me</Text>
         </Pressable>
         {!!error && <Text style={styles.readError}>{error}</Text>}
-        {!error && backup && <Text style={styles.backupNote}>{BACKUP_NOTE}</Text>}
       </View>
     );
   }
@@ -435,7 +427,6 @@ function ReadAloudBar({
           <Ionicons name="stop" size={14} color={Colors.moonlight} />
         </Pressable>
       </View>
-      {backup && <Text style={styles.backupNote}>{BACKUP_NOTE}</Text>}
     </View>
   );
 }
@@ -566,7 +557,6 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
   },
   readText: { fontFamily: Fonts.title, fontSize: 17, color: Colors.ink },
-  backupNote: { fontFamily: Fonts.body, fontSize: 13, color: Colors.moonSoft },
   readError: { fontFamily: Fonts.bodyBold, fontSize: 14, color: Colors.pink },
   nowReading: {
     flexDirection: 'row',

@@ -111,7 +111,7 @@ export async function POST(request: Request) {
   // 2. Ask for the clip: gentle movement only, like a picture book coming to life.
   const prompt = [
     scene,
-    'Static camera: the camera does not move, pan or zoom, and the framing stays exactly as in the picture, with every character staying in place. Only small, gentle movements inside the picture: twinkling stars and lights, softly falling snow or drifting sparkles, hair and fabric swaying a little, characters blinking and breathing calmly. Calm bedtime mood, the same storybook art style, no new characters, no text.',
+    'Static camera: the camera does not move, pan or zoom, and the framing stays exactly as in the picture, with every character staying in place. Only small, gentle movements inside the picture: twinkling stars and lights, softly falling snow or drifting sparkles, hair and fabric swaying a little, characters blinking and breathing calmly. Keep exactly the same cute 2D cartoon picture-book style as the picture: soft flat colors, gouache and colored-pencil texture, simple round faces with small black dot eyes and rosy cheeks. Calm bedtime mood, no new characters, no text.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -125,7 +125,7 @@ export async function POST(request: Request) {
       duration: SECONDS,
       // The app plays clips silently; only Kling 3.0 makes (and charges for) sound unless told not to.
       ...(model.includes('v3.0') ? { sound: 'off' } : {}),
-      ...(model.includes('kling') ? { negative_prompt: 'camera movement, panning, zooming, tracking shot, characters leaving the frame, fast motion, sudden changes, distorted faces, extra limbs, text, words, scary' } : {}),
+      ...(model.includes('kling') ? { negative_prompt: 'realistic, photorealistic, 3D render, detailed realistic eyes, camera movement, panning, zooming, tracking shot, characters leaving the frame, fast motion, sudden changes, distorted faces, extra limbs, text, words, scary' } : {}),
     }),
   });
   if (!job.ok) return problem(job, 'submit');
