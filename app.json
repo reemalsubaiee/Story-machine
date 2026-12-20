@@ -8,7 +8,8 @@
     "scheme": "storymachine",
     "userInterfaceStyle": "light",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.reemms.moonbeam"
     },
     "android": {
       "adaptiveIcon": {
@@ -40,7 +41,8 @@
           "recordAudioAndroid": true
         }
       ],
-      "expo-video"
+      "expo-video",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": false,
