@@ -19,7 +19,7 @@ Built with Expo (React Native), so it runs on the web, tablets and phones.
 | **Welcome** (first visit) | Three pages that introduce Luma, then ask for the child's first name (optional) |
 | **Home** | "Hi, Emma!", a big *Create a new story* card, *Continue your story*, and four story ideas for tonight |
 | **Create** | Pick a spark type, **hold to talk** or type an idea (or *Surprise me*), choose whether the child stars in it and whether a villain joins |
-| **Story** | A night-sky reader: one chapter per page, a picture (or moving clip) with a brush button to repaint it, whose turn it was, the mood, **Read it to me**, colourful choice buttons, a music on/off button, page dots to flip back |
+| **Story** | A real picture book: it opens on a cover ("Open the book"); on wide screens each chapter is a two-page spread (the picture edge to edge on the left, the words and choices on the right), on phones one page; pages turn in 3D around the spine, from a choice, the folded corners or the arrows. Choices and buttons are chunky candy buttons with sparkles. Also: Read it to me, Make it move, whose turn it was, the mood, music on/off, chapter dots. Parts in `src/components/book/` |
 | **Library** | Every story made on this device, finished or not, to read again |
 | **Profile** | Change the child's name, choose the narrator's voice (Matilda or George, with a sample), notes for grown-ups |
 

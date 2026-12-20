@@ -135,7 +135,8 @@ function useClip(storyId: string, page: number, scene: Scene) {
 
 /** The "Make it move" button, or its progress, under the picture. */
 /** again: the old clip has expired, so offer to make a new one. */
-export function MakeItMove({ storyId, page, scene, again }: { storyId: string; page: number; scene: Scene; again?: boolean }) {
+/** paper: drawn on the storybook’s cream paper (dark words) instead of the night sky. */
+export function MakeItMove({ storyId, page, scene, again, paper }: { storyId: string; page: number; scene: Scene; again?: boolean; paper?: boolean }) {
   const clip = useClip(storyId, page, scene);
   if (scene.videoUrl && !again) return null;
 
@@ -143,7 +144,7 @@ export function MakeItMove({ storyId, page, scene, again }: { storyId: string; p
     return (
       <View style={styles.row} accessibilityLiveRegion="polite">
         <ActivityIndicator color={Colors.gold} size="small" />
-        <Text style={styles.working}>🪄 Making magic happen: the picture is coming to life… (about a minute)</Text>
+        <Text style={[styles.working, paper && styles.workingPaper]}>🪄 Making magic happen: the picture is coming to life… (about a minute)</Text>
       </View>
     );
   }
@@ -153,11 +154,11 @@ export function MakeItMove({ storyId, page, scene, again }: { storyId: string; p
         onPress={() => makeClip(storyId, page, scene)}
         accessibilityRole="button"
         accessibilityLabel="Make the picture move"
-        style={({ pressed }) => [styles.button, pressed && { opacity: 0.8 }]}>
-        <Ionicons name="film-outline" size={18} color={Colors.moonlight} />
-        <Text style={styles.buttonText}>{again ? 'Make it move again' : 'Make it move'}</Text>
+        style={({ pressed }) => [styles.button, paper && styles.buttonPaper, pressed && { opacity: 0.8 }]}>
+        <Ionicons name="film-outline" size={18} color={paper ? '#2D2A5A' : Colors.moonlight} />
+        <Text style={[styles.buttonText, paper && styles.buttonTextPaper]}>{again ? 'Make it move again' : 'Make it move'}</Text>
       </Pressable>
-      {!!clip.error && <Text style={styles.error}>{clip.error}</Text>}
+      {!!clip.error && <Text style={[styles.error, paper && styles.errorPaper]}>{clip.error}</Text>}
     </View>
   );
 }
@@ -239,4 +240,8 @@ const styles = StyleSheet.create({
   },
   buttonText: { fontFamily: Fonts.bodyExtra, color: Colors.moonlight, fontSize: 15 },
   error: { fontFamily: Fonts.bodyBold, color: Colors.pink, fontSize: 14 },
+  workingPaper: { color: '#615E8C' },
+  buttonPaper: { borderColor: '#D9CBB0', backgroundColor: '#FFFFFF' },
+  buttonTextPaper: { color: '#2D2A5A' },
+  errorPaper: { color: '#B4316A' },
 });

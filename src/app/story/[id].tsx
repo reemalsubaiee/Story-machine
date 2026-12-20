@@ -1,70 +1,97 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ClipLayer, MakeItMove } from '@/components/moving-picture';
-import { ScenePicture } from '@/components/scene-picture';
+import { useReducedMotion } from '@/components/book/candy';
+import { CoverPage, pageNumbers, PicturePage, ReadAloudBar, sceneMood, WordsPage } from '@/components/book/pages';
+import { PAPER, PageCorner } from '@/components/book/paper';
 import { NightBackground, PillButton, RoundButton } from '@/components/ui';
-import { ChoiceColors, Colors, Fonts, Radius } from '@/constants/book';
-import { saveProfile, useLibrary, type SavedStory } from '@/lib/library';
-import { asksQuestion, STORY_LENGTH, type Mood, type Scene } from '@/lib/story';
+import { Colors, Fonts } from '@/constants/book';
+import { saveProfile, useLibrary } from '@/lib/library';
 import { narrationFor } from '@/lib/narration';
-import { useNarrator, type NarratorState } from '@/lib/use-narrator';
+import { STORY_LENGTH, type Mood } from '@/lib/story';
 import { useMoodMusic } from '@/lib/use-mood-music';
+import { useNarrator } from '@/lib/use-narrator';
 import { useStoryWriter } from '@/lib/use-story-writer';
 import { VILLAIN_VOICE } from '@/lib/voices';
 
-const WRITING_LINES = [
-  '✨ Making magic happen…',
-  '🌙 Sprinkling a little moon dust…',
-  '⭐ Asking the stars what happens next…',
-  '🪄 Stirring the story pot…',
-  '💫 Almost there, the magic is working…',
-];
+/**
+ * The story reader, made like a real picture book. It opens on the cover; each chapter is a
+ * spread (picture on the left, words and choices on the right) on wide screens, or one page on
+ * phones; and the pages turn in 3D. Page -1 is the cover.
+ */
+
+const TURN_MS = 850;
+const nativeDriver = Platform.OS !== 'web';
+type Turn = { from: number; to: number; dir: 'next' | 'prev' };
+
+/** Turns from the page on show to `target`, one page-turn at a time. */
+function usePageTurn(target: number) {
+  const reduce = useReducedMotion();
+  const [shown, setShown] = useState(target);
+  const [turn, setTurn] = useState<Turn | null>(null);
+  const [progress] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (turn || target === shown) return;
+    if (reduce) {
+      Promise.resolve().then(() => setShown(target));
+      return;
+    }
+    const next: Turn = { from: shown, to: target, dir: target > shown ? 'next' : 'prev' };
+    Promise.resolve().then(() => {
+      progress.setValue(0);
+      setTurn(next);
+      Animated.timing(progress, { toValue: 1, duration: TURN_MS, easing: Easing.inOut(Easing.cubic), useNativeDriver: nativeDriver }).start(() => {
+        setShown(next.to);
+        setTurn(null);
+      });
+    });
+  }, [target, shown, turn, reduce, progress]);
+  return { shown, turn, progress };
+}
 
 export default function StoryReader() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { stories, ready, profile } = useLibrary();
   const story = stories.find((s) => s.id === id);
   const writer = useStoryWriter(story);
-  // null = follow the newest chapter; a number = the reader went back to that page.
+  const { width, height } = useWindowDimensions();
+  const wide = width >= 900 && height >= 600;
+
+  // The book opens on its cover. viewing: null follows the newest chapter; a number is a page the reader went back to.
+  const [opened, setOpened] = useState(false);
   const [viewing, setViewing] = useState<number | null>(null);
+  const last = (story?.scenes.length ?? 0) - 1;
+  const target = opened && last >= 0 ? (viewing === null ? last : Math.min(viewing, last)) : -1;
+  const { shown, turn, progress } = usePageTurn(target);
+  const shownScene = shown >= 0 ? story?.scenes[shown] : undefined;
 
   // "Read it to me": once it's on, every page the reader lands on is read aloud.
   const narrator = useNarrator(profile.voice);
   const [readAloud, setReadAloud] = useState(false);
   const lastRead = useRef(-1);
-  const lastIndex = (story?.scenes.length ?? 0) - 1;
-  const shownPage = viewing === null ? lastIndex : Math.min(viewing, lastIndex);
-  const shownScene = story?.scenes[shownPage];
   const spoken = shownScene
-    ? narrationFor(shownScene, shownPage, {
-        askChoices: shownPage === lastIndex && !story?.chosen[shownPage],
-        childName: story?.childName ?? '',
-      })
+    ? narrationFor(shownScene, shown, { askChoices: shown === last && !story?.chosen[shown], childName: story?.childName ?? '' })
     : '';
-
   // The villain’s chapters are read by the villain’s own voice.
   const voiceFor = shownScene?.author === 'villain' ? VILLAIN_VOICE.id : undefined;
 
-  // Background music that fits the mood of the page on screen, quieter while the narrator talks.
+  // Background music that fits the mood of the page on show, quieter while the narrator talks.
   const mood: Mood = shownScene ? sceneMood(shownScene) : 'magical';
   useMoodMusic(ready && story ? mood : undefined, profile.music !== false, narrator.state === 'playing' || narrator.state === 'loading');
 
   useEffect(() => {
-    // A new page (a new chapter arrived, or the reader turned the page) while reading aloud: read it.
-    if (readAloud && shownScene && lastRead.current !== shownPage) {
-      lastRead.current = shownPage;
+    if (readAloud && shownScene && lastRead.current !== shown) {
+      lastRead.current = shown;
       Promise.resolve().then(() => narrator.play(spoken, voiceFor));
     }
-  }, [readAloud, shownPage, shownScene, spoken, narrator, voiceFor]);
+  }, [readAloud, shown, shownScene, spoken, narrator, voiceFor]);
 
   const startReading = () => {
-    lastRead.current = shownPage;
+    lastRead.current = shown;
     setReadAloud(true);
     narrator.play(spoken, voiceFor);
   };
@@ -74,6 +101,28 @@ export default function StoryReader() {
   };
 
   const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
+  const goTo = (p: number) => {
+    if (turn) return;
+    if (p < 0) {
+      narrator.stop();
+      setOpened(false);
+      return;
+    }
+    setOpened(true);
+    setViewing(p >= last ? null : p);
+  };
+  const choose = (c: string) => {
+    // Stop this chapter's reading; the next chapter is read when it arrives and its page has turned.
+    narrator.stop();
+    setViewing(null);
+    writer.choose(c);
+  };
+  const restart = () => {
+    narrator.stop();
+    setReadAloud(false);
+    setViewing(0);
+    setOpened(false);
+  };
 
   if (!ready) return null;
   if (!story) {
@@ -87,528 +136,326 @@ export default function StoryReader() {
     );
   }
 
-  const last = story.scenes.length - 1;
-  const page = viewing === null ? last : Math.min(viewing, last);
-  const scene = story.scenes[page];
+  const readBar = (
+    <ReadAloudBar
+      state={narrator.state}
+      error={narrator.error}
+      onStart={startReading}
+      onPause={narrator.pause}
+      onResume={narrator.resume}
+      onStop={stopReading}
+      small={!wide}
+    />
+  );
 
+  /** The cover (page -1). */
+  const cover = (compact: boolean) => (
+    <CoverPage
+      story={story}
+      busy={writer.busy}
+      error={last < 0 ? writer.error : ''}
+      onOpen={() => goTo(0)}
+      onRetry={writer.retry}
+      onBack={close}
+      compact={compact}
+    />
+  );
+
+  // ---- Wide screens: an open book, two pages side by side ----
+  const pageH = Math.min(780, Math.max(540, height - 170));
+  const pageW = Math.min(640, Math.round(pageH * 0.84), Math.floor((width - 64) / 2));
+
+  const leftPage = (p: number, still?: boolean) => {
+    const scene = story.scenes[p];
+    if (p < 0 || !scene) return null;
+    return (
+      <View style={[styles.paper, styles.paperLeft]} pointerEvents={still ? 'none' : 'auto'}>
+        <PicturePage story={story} scene={scene} page={p} pictureHeight={Math.round(pageH * 0.62)} still={still} />
+        <Text style={styles.pageNo}>{pageNumbers(p).left}</Text>
+        {!still && <PageCorner side="left" onPress={() => goTo(p - 1)} label={p === 0 ? 'Back to the cover' : 'Turn back a page'} />}
+      </View>
+    );
+  };
+
+  const rightPage = (p: number, still?: boolean) => {
+    if (p < 0) return <View style={styles.coverHolder}>{cover(false)}</View>;
+    const scene = story.scenes[p];
+    if (!scene) return null;
+    return (
+      <View style={[styles.paper, styles.paperRight]} pointerEvents={still ? 'none' : 'auto'}>
+        <ScrollView contentContainerStyle={styles.rightScroll} showsVerticalScrollIndicator={false}>
+          <WordsPage
+            story={story}
+            scene={scene}
+            page={p}
+            isLatest={p === last}
+            writer={writer}
+            readBar={readBar}
+            onChoose={choose}
+            onRestart={restart}
+            onHome={() => router.replace('/')}
+            still={still}
+          />
+          <Text style={[styles.pageNo, styles.pageNoInline]}>{pageNumbers(p).right}</Text>
+        </ScrollView>
+        {!still && p < last && <PageCorner side="right" onPress={() => goTo(p + 1)} label="Turn the page" />}
+      </View>
+    );
+  };
+
+  // ---- Phones: one page, the picture on top ----
+  const phonePage = (p: number, still?: boolean) => {
+    if (p < 0) return cover(true);
+    const scene = story.scenes[p];
+    if (!scene) return null;
+    return (
+      <View style={[styles.paper, styles.paperPhone]} pointerEvents={still ? 'none' : 'auto'}>
+        <ScrollView contentContainerStyle={styles.phoneScroll} showsVerticalScrollIndicator={false}>
+          <PicturePage story={story} scene={scene} page={p} pictureHeight={Math.round(Math.min(width, 620) * 0.72)} still={still} phone />
+          <View style={styles.phoneWords}>
+            <WordsPage
+              story={story}
+              scene={scene}
+              page={p}
+              isLatest={p === last}
+              writer={writer}
+              readBar={readBar}
+              onChoose={choose}
+              onRestart={restart}
+              onHome={() => router.replace('/')}
+              still={still}
+              phone
+            />
+            <Text style={[styles.pageNo, styles.pageNoPhone]}>Page {p + 1}</Text>
+          </View>
+        </ScrollView>
+        {!still && <PageCorner side="left" size={58} onPress={() => goTo(p - 1)} label={p === 0 ? 'Back to the cover' : 'Turn back a page'} />}
+        {!still && p < last && <PageCorner side="right" size={66} onPress={() => goTo(p + 1)} label="Turn the page" />}
+      </View>
+    );
+  };
+
+  /** A leaf face that turns: the first half of a turn lifts one face up to its edge, the second half lays the other face down. */
+  const face = (hinge: 'left' | 'right', from: string, to: string, half: 'first' | 'second') => ({
+    transformOrigin: hinge === 'left' ? ('left center' as const) : ('right center' as const),
+    opacity: progress.interpolate(
+      half === 'first' ? { inputRange: [0, 0.5, 0.501, 1], outputRange: [1, 1, 0, 0] } : { inputRange: [0, 0.499, 0.5, 1], outputRange: [0, 0, 1, 1] },
+    ),
+    transform: [
+      { perspective: 2200 },
+      { rotateY: progress.interpolate(half === 'first' ? { inputRange: [0, 0.5], outputRange: [from, to], extrapolate: 'clamp' } : { inputRange: [0.5, 1], outputRange: [from, to], extrapolate: 'clamp' }) },
+    ],
+  });
+  /** The page darkens a little as it lifts, like a real page catching the light. */
+  const shade = (half: 'first' | 'second') => ({
+    opacity: progress.interpolate(half === 'first' ? { inputRange: [0, 0.5], outputRange: [0, 0.35], extrapolate: 'clamp' } : { inputRange: [0.5, 1], outputRange: [0.35, 0], extrapolate: 'clamp' }),
+  });
+
+  const dots = (
+    <View style={styles.dots}>
+      {Array.from({ length: STORY_LENGTH }, (_, i) => {
+        const written = i < story.scenes.length;
+        return (
+          <Pressable
+            key={i}
+            disabled={!written}
+            onPress={() => goTo(i)}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={`Chapter ${i + 1}${written ? '' : ' (not written yet)'}`}>
+            <View style={[styles.dot, written && styles.dotWritten, i === target && styles.dotOn]} />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+  const musicButton = (
+    <RoundButton onPress={() => saveProfile({ music: profile.music === false })} label={profile.music !== false ? 'Turn the music off' : 'Turn the music on'} dark>
+      <Ionicons name={profile.music !== false ? 'musical-notes' : 'volume-mute'} size={21} color={profile.music !== false ? Colors.gold : Colors.moonSoft} />
+    </RoundButton>
+  );
+
+  if (wide) {
+    const L = turn?.dir === 'prev' ? turn.to : shown;
+    const R = turn?.dir === 'next' ? turn.to : shown;
+    const bookOpen = L >= 0 || !!turn;
+    return (
+      <NightBackground>
+        <StatusBar style="light" />
+        <SafeAreaView style={styles.fill}>
+          <View style={styles.topBar}>
+            <RoundButton onPress={close} label="Close the story" dark>
+              <Ionicons name="close" size={22} color={Colors.moonlight} />
+            </RoundButton>
+            <View style={styles.topCenter}>
+              <Text style={styles.topTitle} numberOfLines={1}>
+                {story.title || 'Once upon a time…'}
+              </Text>
+              {dots}
+            </View>
+            {musicButton}
+          </View>
+
+          <View style={styles.stage}>
+            <View style={{ width: pageW * 2, height: pageH, flexDirection: 'row' }}>
+              <View style={{ width: pageW, height: pageH }}>{leftPage(L)}</View>
+              <View style={{ width: pageW, height: pageH }}>{rightPage(R)}</View>
+              {bookOpen && <View pointerEvents="none" style={[styles.spine, { left: pageW - 24, height: pageH - 8 }]} />}
+
+              {turn?.dir === 'next' && (
+                <>
+                  <Animated.View pointerEvents="none" style={[styles.leaf, { left: pageW, width: pageW, height: pageH }, face('left', '0deg', '-90deg', 'first')]}>
+                    {rightPage(turn.from, true)}
+                    <Animated.View style={[styles.leafShade, shade('first')]} />
+                  </Animated.View>
+                  <Animated.View pointerEvents="none" style={[styles.leaf, { left: 0, width: pageW, height: pageH }, face('right', '90deg', '0deg', 'second')]}>
+                    {leftPage(turn.to, true)}
+                    <Animated.View style={[styles.leafShade, shade('second')]} />
+                  </Animated.View>
+                </>
+              )}
+              {turn?.dir === 'prev' && (
+                <>
+                  <Animated.View pointerEvents="none" style={[styles.leaf, { left: 0, width: pageW, height: pageH }, face('right', '0deg', '90deg', 'first')]}>
+                    {leftPage(turn.from, true)}
+                    <Animated.View style={[styles.leafShade, shade('first')]} />
+                  </Animated.View>
+                  <Animated.View pointerEvents="none" style={[styles.leaf, { left: pageW, width: pageW, height: pageH }, face('left', '-90deg', '0deg', 'second')]}>
+                    {rightPage(turn.to, true)}
+                    <Animated.View style={[styles.leafShade, shade('second')]} />
+                  </Animated.View>
+                </>
+              )}
+            </View>
+          </View>
+
+          <View style={styles.bottomBar}>
+            <Pressable onPress={() => goTo(target - 1)} disabled={target < 0} accessibilityRole="button" accessibilityLabel="Previous page" style={[styles.arrow, target < 0 && styles.arrowOff]}>
+              <Ionicons name="chevron-back" size={20} color={Colors.moonSoft} />
+            </Pressable>
+            <Text style={styles.hint}>{target < 0 ? 'Open the book to begin' : 'Pick a choice or tap the folded corner to turn the page'}</Text>
+            <Pressable
+              onPress={() => goTo(target + 1)}
+              disabled={target >= last}
+              accessibilityRole="button"
+              accessibilityLabel="Next page"
+              style={[styles.arrow, target >= last && styles.arrowOff]}>
+              <Ionicons name="chevron-forward" size={20} color={Colors.moonSoft} />
+            </Pressable>
+          </View>
+        </SafeAreaView>
+      </NightBackground>
+    );
+  }
+
+  // Phones and narrow screens.
+  const base = turn?.dir === 'next' ? turn.to : turn?.dir === 'prev' ? turn.from : shown;
   return (
     <NightBackground>
       <StatusBar style="light" />
       <SafeAreaView style={styles.fill}>
-        <TopBar
-          story={story}
-          page={page}
-          onClose={close}
-          onPage={(p) => setViewing(p === last ? null : p)}
-          music={profile.music !== false}
-          onMusic={() => saveProfile({ music: profile.music === false })}
-        />
-
-        {!scene ? (
-          writer.error ? (
-            <ErrorCard error={writer.error} onRetry={writer.retry} onBack={close} backLabel="Change the idea" />
-          ) : (
-            <FirstChapterWait />
-          )
-        ) : (
-          <ChapterPage
-            key={page}
-            story={story}
-            scene={scene}
-            page={page}
-            isLatest={page === last}
-            writer={writer}
-            readBar={
-              <ReadAloudBar
-                state={narrator.state}
-                error={narrator.error}
-                onStart={startReading}
-                onPause={narrator.pause}
-                onResume={narrator.resume}
-                onStop={stopReading}
-              />
-            }
-            onChoose={(c) => {
-              // Stop this chapter's reading; the next chapter is read when it arrives.
-              narrator.stop();
-              setViewing(null);
-              writer.choose(c);
-            }}
-            onPage={(p) => setViewing(p >= last ? null : p)}
-            onHome={() => router.replace('/')}
-          />
-        )}
+        <View style={styles.phoneStage}>
+          <View style={styles.phoneBook}>
+            {phonePage(base)}
+            {turn?.dir === 'next' && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.leafFull,
+                  {
+                    transformOrigin: 'left center',
+                    opacity: progress.interpolate({ inputRange: [0, 0.85, 1], outputRange: [1, 1, 0] }),
+                    transform: [{ perspective: 1600 }, { rotateY: progress.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-92deg'] }) }],
+                  },
+                ]}>
+                {phonePage(turn.from, true)}
+                <Animated.View style={[styles.leafShade, { opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 0.4] }) }]} />
+              </Animated.View>
+            )}
+            {turn?.dir === 'prev' && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.leafFull,
+                  {
+                    transformOrigin: 'left center',
+                    opacity: progress.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0, 1, 1] }),
+                    transform: [{ perspective: 1600 }, { rotateY: progress.interpolate({ inputRange: [0, 1], outputRange: ['-92deg', '0deg'] }) }],
+                  },
+                ]}>
+                {phonePage(turn.to, true)}
+                <Animated.View style={[styles.leafShade, { opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.4, 0] }) }]} />
+              </Animated.View>
+            )}
+          </View>
+          <View style={styles.phoneTop} pointerEvents="box-none">
+            <RoundButton onPress={close} label="Close the story" dark>
+              <Ionicons name="close" size={22} color={Colors.moonlight} />
+            </RoundButton>
+            <View style={styles.phoneDots}>{dots}</View>
+            {musicButton}
+          </View>
+        </View>
       </SafeAreaView>
     </NightBackground>
   );
-}
-
-/** Older chapters have no mood: the ending is sleepy, the rest cozy. */
-const sceneMood = (scene: Scene): Mood => scene.mood ?? (scene.ending ? 'sleepy' : 'cozy');
-
-const MOOD_LABEL: Record<Mood, string> = {
-  cozy: '🧸 Cozy',
-  magical: '✨ Magical',
-  adventurous: '🧭 Adventurous',
-  mysterious: '🔮 Mysterious',
-  silly: '🤪 Silly',
-  sleepy: '😴 Sleepy',
-};
-
-function TopBar({
-  story,
-  page,
-  onClose,
-  onPage,
-  music,
-  onMusic,
-}: {
-  story: SavedStory;
-  page: number;
-  onClose: () => void;
-  onPage: (p: number) => void;
-  music: boolean;
-  onMusic: () => void;
-}) {
-  return (
-    <View style={styles.topBar}>
-      <RoundButton onPress={onClose} label="Close the story" dark>
-        <Ionicons name="close" size={22} color={Colors.moonlight} />
-      </RoundButton>
-      <View style={styles.topCenter}>
-        <Text style={styles.topTitle} numberOfLines={1}>
-          {story.title || 'Once upon a time…'}
-        </Text>
-        <View style={styles.dots}>
-          {Array.from({ length: STORY_LENGTH }, (_, i) => {
-            const written = i < story.scenes.length;
-            return (
-              <Pressable
-                key={i}
-                disabled={!written}
-                onPress={() => onPage(i)}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel={`Chapter ${i + 1}${written ? '' : ' (not written yet)'}`}>
-                <View style={[styles.dot, written && styles.dotWritten, i === page && styles.dotOn]} />
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-      <RoundButton onPress={onMusic} label={music ? 'Turn the music off' : 'Turn the music on'} dark>
-        <Ionicons name={music ? 'musical-notes' : 'volume-mute'} size={21} color={music ? Colors.gold : Colors.moonSoft} />
-      </RoundButton>
-    </View>
-  );
-}
-
-type Writer = ReturnType<typeof useStoryWriter>;
-
-function ChapterPage({
-  story,
-  scene,
-  page,
-  isLatest,
-  writer,
-  readBar,
-  onChoose,
-  onPage,
-  onHome,
-}: {
-  story: SavedStory;
-  scene: Scene;
-  page: number;
-  isLatest: boolean;
-  writer: Writer;
-  readBar: ReactNode;
-  onChoose: (choice: string) => void;
-  onPage: (p: number) => void;
-  onHome: () => void;
-}) {
-  const { width } = useWindowDimensions();
-  const wide = width >= 900;
-  const picked = story.chosen[page];
-  // A choice was made but the next chapter isn't here (still writing, failed, or the app was closed meanwhile).
-  const waitingForNext = isLatest && !!picked && !scene.ending;
-  // A clip that won’t load any more (they expire after about a week) falls back to the picture.
-  const [brokenClip, setBrokenClip] = useState('');
-  const clipBroken = !!scene.videoUrl && brokenClip === scene.videoUrl;
-
-  const picture = (
-    <ScenePicture
-      storyId={story.id}
-      page={page}
-      uri={scene.imageUrl}
-      caption={scene.illustration}
-      style={wide ? styles.pictureWide : undefined}>
-      {!!scene.videoUrl && !clipBroken && <ClipLayer key={scene.videoUrl} url={scene.videoUrl} onError={() => setBrokenClip(scene.videoUrl!)} />}
-    </ScenePicture>
-  );
-
-  const words = (
-    <View style={[styles.words, wide && styles.wordsWide]}>
-      {readBar}
-      <MakeItMove storyId={story.id} page={page} scene={scene} again={clipBroken} />
-      <Turn scene={scene} villain={story.villain} />
-      <Text style={styles.chapterLabel}>{scene.ending ? '🌙 THE LAST CHAPTER' : `CHAPTER ${page + 1} OF ${STORY_LENGTH}`}</Text>
-      {scene.text
-        .split(/\n\s*\n|\n/)
-        .map((p) => p.trim())
-        .filter(Boolean)
-        .map((p, i) => (
-          <Text key={i} style={styles.paragraph}>
-            {p}
-          </Text>
-        ))}
-
-      {picked && (
-        <View style={styles.picked}>
-          <Text style={styles.pickedLabel}>YOU CHOSE</Text>
-          <Text style={styles.pickedText}>{picked}</Text>
-        </View>
-      )}
-
-      {isLatest && !picked && !scene.ending && (
-        <View style={styles.choices}>
-          {!asksQuestion(scene.text) && <Text style={styles.whatNext}>What should happen next?</Text>}
-          {scene.choices.map((c, n) => (
-            <Pressable
-              key={c}
-              onPress={() => onChoose(c)}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.choice,
-                { backgroundColor: ChoiceColors[n % ChoiceColors.length] },
-                pressed && styles.choicePressed,
-              ]}>
-              <Text style={styles.choiceText}>{c}</Text>
-              <Ionicons name="chevron-forward" size={20} color={Colors.ink} />
-            </Pressable>
-          ))}
-        </View>
-      )}
-
-      {waitingForNext &&
-        (writer.busy ? (
-          <Writing chapter={page + 2} />
-        ) : writer.error ? (
-          <ErrorCard error={writer.error} onRetry={writer.retry} onBack={writer.undoChoice} backLabel="Pick something else" inline />
-        ) : (
-          <View style={styles.resume}>
-            <PillButton label={`Write chapter ${page + 2}`} onPress={writer.retry} tone="gold" />
-          </View>
-        ))}
-
-      {scene.ending && (
-        <View style={styles.theEnd}>
-          <Text style={styles.theEndTitle}>The End</Text>
-          <Text style={styles.sweetDreams}>Sweet dreams{story.childName ? `, ${story.childName}` : ''} 🌙</Text>
-          <View style={styles.endButtons}>
-            <PillButton label="Read it again" onPress={() => onPage(0)} tone="gold" size="medium" />
-            <PillButton label="Back home" onPress={onHome} tone="glass" size="medium" />
-          </View>
-        </View>
-      )}
-
-      <View style={styles.pager}>
-        {page > 0 ? (
-          <Pressable onPress={() => onPage(page - 1)} style={styles.pagerButton} accessibilityRole="button">
-            <Ionicons name="chevron-back" size={18} color={Colors.moonSoft} />
-            <Text style={styles.pagerText}>Chapter {page}</Text>
-          </Pressable>
-        ) : (
-          <View />
-        )}
-        {!isLatest && (
-          <Pressable onPress={() => onPage(page + 1)} style={styles.pagerButton} accessibilityRole="button">
-            <Text style={styles.pagerText}>Chapter {page + 2}</Text>
-            <Ionicons name="chevron-forward" size={18} color={Colors.moonSoft} />
-          </Pressable>
-        )}
-      </View>
-    </View>
-  );
-
-  return (
-    <ScrollView contentContainerStyle={styles.scroll}>
-      <View style={[styles.chapter, wide && styles.chapterWide]}>
-        {picture}
-        {words}
-      </View>
-    </ScrollView>
-  );
-}
-
-/** Whose turn it was (in hero and villain mode), and the mood the music follows. */
-function Turn({ scene, villain }: { scene: Scene; villain?: string }) {
-  const villainName = (villain || '').split(/[,(]/)[0].trim() || 'The villain';
-  const who =
-    scene.author === 'hero'
-      ? { emoji: '🦸', text: 'The hero’s turn', style: styles.turnHero }
-      : scene.author === 'villain'
-        ? { emoji: '😈', text: `${villainName}’s turn`, style: styles.turnVillain }
-        : null;
-  return (
-    <View style={styles.turnRow}>
-      {who && (
-        <View style={[styles.turn, who.style]}>
-          <Text style={styles.turnText}>
-            {who.emoji} {who.text}
-          </Text>
-        </View>
-      )}
-      <View style={[styles.turn, styles.moodChip]} accessibilityLabel={`Music: ${sceneMood(scene)}`}>
-        <Text style={styles.turnText}>🎵 {MOOD_LABEL[sceneMood(scene)]}</Text>
-      </View>
-    </View>
-  );
-}
-
-/** "Read it to me", and play / pause / stop while the narrator reads. */
-function ReadAloudBar({
-  state,
-  error,
-  onStart,
-  onPause,
-  onResume,
-  onStop,
-}: {
-  state: NarratorState;
-  error: string;
-  onStart: () => void;
-  onPause: () => void;
-  onResume: () => void;
-  onStop: () => void;
-}) {
-  if (state === 'idle') {
-    return (
-      <View style={styles.readRow}>
-        <Pressable
-          onPress={onStart}
-          accessibilityRole="button"
-          accessibilityLabel="Read it to me"
-          style={({ pressed }) => [styles.readButton, pressed && styles.choicePressed]}>
-          <Ionicons name="volume-high" size={20} color={Colors.ink} />
-          <Text style={styles.readText}>Read it to me</Text>
-        </Pressable>
-        {!!error && <Text style={styles.readError}>{error}</Text>}
-      </View>
-    );
-  }
-
-  const playing = state === 'playing';
-  return (
-    <View style={styles.readRow} accessibilityLiveRegion="polite">
-      <View style={styles.nowReading}>
-        {state === 'loading' ? (
-          <ActivityIndicator color={Colors.gold} size="small" />
-        ) : (
-          <Pressable
-            onPress={playing ? onPause : onResume}
-            accessibilityRole="button"
-            accessibilityLabel={playing ? 'Pause reading' : state === 'done' ? 'Read it again' : 'Keep reading'}
-            hitSlop={8}
-            style={styles.playButton}>
-            <Ionicons name={playing ? 'pause' : state === 'done' ? 'refresh' : 'play'} size={18} color={Colors.ink} />
-          </Pressable>
-        )}
-        <Text style={styles.nowReadingText}>
-          {state === 'loading'
-            ? '✨ Warming up the storyteller’s voice…'
-            : playing
-              ? 'Reading aloud…'
-              : state === 'done'
-                ? 'Read it again'
-                : 'Paused'}
-        </Text>
-        {playing && <SoundWaves />}
-        <Pressable onPress={onStop} accessibilityRole="button" accessibilityLabel="Stop reading aloud" hitSlop={8} style={styles.stopButton}>
-          <Ionicons name="stop" size={14} color={Colors.moonlight} />
-        </Pressable>
-      </View>
-    </View>
-  );
-}
-
-/** Three little bars that bob while the narrator speaks. */
-function SoundWaves() {
-  const seconds = useTicks(220);
-  return (
-    <View style={styles.waves} accessible={false}>
-      {[0, 1, 2].map((i) => (
-        <View key={i} style={[styles.wave, { height: 6 + ((seconds + i * 2) % 4) * 4 }]} />
-      ))}
-    </View>
-  );
-}
-
-function useTicks(ms: number) {
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setN((x) => x + 1), ms);
-    return () => clearInterval(t);
-  }, [ms]);
-  return n;
-}
-
-/** Shown while chapter 1 is written: a gentle "making magic" note that changes every few seconds. */
-function FirstChapterWait() {
-  const seconds = useSeconds();
-  return (
-    <View style={styles.center}>
-      <Image
-        source={require('@/assets/images/art/welcome-1.jpg')}
-        style={styles.waitLuma}
-        contentFit="cover"
-        contentPosition={{ top: '18%', left: '50%' }}
-      />
-      <Text style={styles.bigNote}>✨ Making magic happen…</Text>
-      <ActivityIndicator color={Colors.gold} size="large" />
-      <Text style={styles.smallNote}>
-        {seconds < 12 ? 'This takes about half a minute.' : `Good stories take a moment. ${seconds}s`}
-      </Text>
-    </View>
-  );
-}
-
-function Writing({ chapter }: { chapter: number }) {
-  const seconds = useSeconds();
-  return (
-    <View style={styles.writing} accessibilityLiveRegion="polite">
-      <ActivityIndicator color={Colors.gold} />
-      <Text style={styles.writingText}>{WRITING_LINES[Math.floor(seconds / 4) % WRITING_LINES.length]}</Text>
-      <Text style={styles.smallNote}>Chapter {chapter} is on its way{seconds >= 12 ? ` · ${seconds}s` : ''}</Text>
-    </View>
-  );
-}
-
-function ErrorCard({
-  error,
-  onRetry,
-  onBack,
-  backLabel,
-  inline,
-}: {
-  error: string;
-  onRetry: () => void;
-  onBack: () => void;
-  backLabel: string;
-  inline?: boolean;
-}) {
-  return (
-    <View style={inline ? styles.errorInline : styles.center}>
-      <View style={styles.errorCard}>
-        <Text style={styles.errorEmoji}>☁️</Text>
-        <Text style={styles.errorText}>{error}</Text>
-        <View style={styles.endButtons}>
-          <PillButton label="Try again" onPress={onRetry} tone="gold" size="medium" />
-          <PillButton label={backLabel} onPress={onBack} tone="glass" size="medium" />
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function useSeconds() {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setSeconds((s) => s + 1), 1000);
-    return () => clearInterval(t);
-  }, []);
-  return seconds;
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 },
   bigNote: { fontFamily: Fonts.title, fontSize: 24, color: Colors.moonlight, textAlign: 'center' },
-  smallNote: { fontFamily: Fonts.body, fontSize: 14, color: Colors.moonSoft, textAlign: 'center' },
-  waitLuma: { width: 160, height: 160, borderRadius: 80, borderWidth: 4, borderColor: 'rgba(255,255,255,0.25)' },
 
-  topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 12 },
+  topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 24, paddingTop: 10, gap: 12 },
   topCenter: { flex: 1, alignItems: 'center', gap: 8 },
-  topTitle: { fontFamily: Fonts.title, fontSize: 18, color: Colors.moonlight },
-  turnRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  turn: { borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-  turnHero: { backgroundColor: 'rgba(126, 217, 195, 0.18)', borderWidth: 1, borderColor: 'rgba(126, 217, 195, 0.5)' },
-  turnVillain: { backgroundColor: 'rgba(255, 158, 193, 0.18)', borderWidth: 1, borderColor: 'rgba(255, 158, 193, 0.5)' },
-  moodChip: { backgroundColor: 'rgba(255, 255, 255, 0.08)', borderWidth: 1, borderColor: Colors.nightLine },
-  turnText: { fontFamily: Fonts.bodyExtra, fontSize: 14, color: Colors.moonlight },
-  dots: { flexDirection: 'row', gap: 8 },
-  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.18)' },
-  dotWritten: { backgroundColor: 'rgba(255,200,87,0.55)' },
+  topTitle: { fontFamily: Fonts.title, fontSize: 20, color: Colors.moonlight },
+  dots: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.22)' },
+  dotWritten: { backgroundColor: 'rgba(255,200,87,0.6)' },
   dotOn: { width: 26, backgroundColor: Colors.gold },
 
-  scroll: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 },
-  chapter: { width: '100%', maxWidth: 720, alignSelf: 'center', gap: 22 },
-  chapterWide: { maxWidth: 1240, flexDirection: 'row', alignItems: 'flex-start', gap: 40 },
-  pictureWide: { flex: 1.15, aspectRatio: 3 / 2 },
-  words: { gap: 16 },
-  wordsWide: { flex: 1 },
-  readRow: { gap: 8, alignItems: 'flex-start' },
-  readButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.gold,
-    borderRadius: Radius.button,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
+  stage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  paper: { flex: 1, backgroundColor: PAPER, overflow: 'hidden' },
+  paperLeft: {
+    borderTopLeftRadius: 22,
+    borderBottomLeftRadius: 22,
+    borderTopRightRadius: 6,
+    borderBottomRightRadius: 6,
+    boxShadow: '0 30px 60px rgba(0,0,0,0.35), inset -22px 0 26px -20px rgba(70,45,20,0.28)',
   },
-  readText: { fontFamily: Fonts.title, fontSize: 17, color: Colors.ink },
-  readError: { fontFamily: Fonts.bodyBold, fontSize: 14, color: Colors.pink },
-  nowReading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    borderRadius: Radius.button,
-    paddingLeft: 6,
-    paddingRight: 8,
-    paddingVertical: 6,
-    minHeight: 46,
+  paperRight: {
+    borderTopLeftRadius: 6,
+    borderBottomLeftRadius: 6,
+    borderTopRightRadius: 22,
+    borderBottomRightRadius: 22,
+    boxShadow: '0 30px 60px rgba(0,0,0,0.35), inset 22px 0 26px -20px rgba(70,45,20,0.28)',
   },
-  playButton: { width: 34, height: 34, borderRadius: 17, backgroundColor: Colors.gold, alignItems: 'center', justifyContent: 'center' },
-  stopButton: { width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
-  nowReadingText: { fontFamily: Fonts.bodyBold, fontSize: 15, color: Colors.moonlight },
-  waves: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 20 },
-  wave: { width: 4, borderRadius: 2, backgroundColor: Colors.gold },
-  chapterLabel: { fontFamily: Fonts.bodyExtra, fontSize: 13, letterSpacing: 2, color: Colors.gold },
-  paragraph: { fontFamily: Fonts.bodyBold, fontSize: 21, lineHeight: 33, color: Colors.moonlight },
+  coverHolder: { flex: 1 },
+  rightScroll: { paddingTop: 34, paddingBottom: 96, paddingLeft: 44, paddingRight: 48 },
+  pageNo: { position: 'absolute', bottom: 18, left: 0, right: 0, textAlign: 'center', fontFamily: Fonts.bodyBold, fontSize: 13, color: '#8E8AB5' },
+  spine: { position: 'absolute', top: 4, width: 48, experimental_backgroundImage: 'linear-gradient(90deg, rgba(70,45,20,0) 0%, rgba(70,45,20,0.18) 46%, rgba(70,45,20,0.26) 50%, rgba(70,45,20,0.18) 54%, rgba(70,45,20,0) 100%)' },
+  leaf: { position: 'absolute', top: 0 },
+  leafFull: { ...StyleSheet.absoluteFill },
+  leafShade: { ...StyleSheet.absoluteFill, backgroundColor: '#2D2A5A' },
 
-  picked: { borderLeftWidth: 4, borderLeftColor: Colors.gold, paddingLeft: 14, paddingVertical: 4, marginTop: 4 },
-  pickedLabel: { fontFamily: Fonts.bodyExtra, fontSize: 12, letterSpacing: 1.5, color: Colors.gold },
-  pickedText: { fontFamily: Fonts.title, fontSize: 19, color: Colors.moonlight, marginTop: 2 },
+  bottomBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, paddingBottom: 16, paddingTop: 6 },
+  arrow: { width: 44, height: 44, borderRadius: 22, borderWidth: 2, borderColor: Colors.nightLine, alignItems: 'center', justifyContent: 'center' },
+  arrowOff: { opacity: 0.35 },
+  hint: { fontFamily: Fonts.body, fontSize: 14, color: Colors.moonSoft },
 
-  choices: { gap: 12, marginTop: 8 },
-  whatNext: { fontFamily: Fonts.title, fontSize: 22, color: Colors.moonlight, marginBottom: 2 },
-  choice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderRadius: Radius.button,
-    paddingVertical: 16,
-    paddingHorizontal: 22,
+  phoneStage: { flex: 1, alignItems: 'center' },
+  phoneBook: { flex: 1, width: '100%', maxWidth: 620 },
+  paperPhone: {
+    borderTopLeftRadius: 6,
+    borderBottomLeftRadius: 6,
+    borderTopRightRadius: 20,
+    borderBottomRightRadius: 20,
+    boxShadow: 'inset 16px 0 20px -14px rgba(70,45,20,0.3)',
   },
-  choicePressed: { transform: [{ scale: 0.98 }], opacity: 0.9 },
-  choiceText: { flex: 1, fontFamily: Fonts.title, fontSize: 18, color: Colors.ink },
-
-  writing: { alignItems: 'center', gap: 8, paddingVertical: 24, backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: Radius.card },
-  writingText: { fontFamily: Fonts.title, fontSize: 18, color: Colors.moonlight, textAlign: 'center', paddingHorizontal: 16 },
-  resume: { alignItems: 'flex-start', marginTop: 6 },
-
-  theEnd: { alignItems: 'center', gap: 6, marginTop: 14, paddingVertical: 20, backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: Radius.card },
-  theEndTitle: { fontFamily: Fonts.title, fontSize: 40, color: Colors.gold },
-  sweetDreams: { fontFamily: Fonts.title, fontSize: 22, color: Colors.moonlight },
-  endButtons: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 12 },
-
-  pager: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 },
-  pagerButton: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 10, paddingHorizontal: 4 },
-  pagerText: { fontFamily: Fonts.bodyBold, fontSize: 15, color: Colors.moonSoft },
-
-  errorInline: { marginTop: 6 },
-  errorCard: { backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: Radius.card, padding: 22, alignItems: 'center', gap: 8, maxWidth: 520 },
-  errorEmoji: { fontSize: 34 },
-  errorText: { fontFamily: Fonts.bodyBold, fontSize: 16, lineHeight: 23, color: Colors.moonlight, textAlign: 'center' },
+  phoneScroll: { paddingBottom: 90 },
+  phoneWords: { paddingHorizontal: 22, paddingTop: 6, gap: 14 },
+  pageNoPhone: { position: 'relative', bottom: 0, marginTop: 6 },
+  pageNoInline: { position: 'relative', bottom: 0, marginTop: 22 },
+  phoneTop: { position: 'absolute', top: 10, left: 0, right: 0, width: '100%', maxWidth: 620, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12 },
+  phoneDots: { backgroundColor: 'rgba(22,21,58,0.6)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 9 },
 });

@@ -93,6 +93,7 @@ export function ScenePicture({
   caption,
   style,
   children,
+  bleed,
 }: {
   storyId: string;
   page: number;
@@ -101,13 +102,15 @@ export function ScenePicture({
   style?: StyleProp<ViewStyle>;
   /** Drawn over the finished picture (the moving clip). */
   children?: ReactNode;
+  /** Fill the box it is in, edge to edge, with no frame (the storybook’s picture pages). */
+  bleed?: boolean;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [repaint, setRepaint] = useState(0);
   const picture = usePicture(storyId, page, uri, attempt, repaint);
 
   return (
-    <View style={[styles.frame, style]} accessibilityLabel={`Picture: ${caption}`} accessible>
+    <View style={[styles.frame, bleed && styles.bleed, style]} accessibilityLabel={`Picture: ${caption}`} accessible>
       {picture.state === 'done' && (
         <Image source={{ uri: picture.src }} style={StyleSheet.absoluteFill} contentFit="cover" transition={700} />
       )}
@@ -164,6 +167,7 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     borderColor: 'rgba(255,255,255,0.12)',
   },
+  bleed: { aspectRatio: undefined, width: '100%', height: '100%', borderRadius: 0, borderWidth: 0 },
   overlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
   brush: { fontSize: 34 },
   note: { fontFamily: Fonts.bodyBold, color: Colors.moonlight, fontSize: 16, textAlign: 'center' },

@@ -14,7 +14,9 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   return (
     <Tabs>
-      <TabSlot />
+      {/* The tab kit lets its screen area grow with the page but never shrink, so a page taller than
+          the window was cut off and couldn't scroll. Held to the window, each screen scrolls inside it. */}
+      <TabSlot style={styles.slot} />
       <TabList asChild>
         {/* Children of these slot components need one flat style object, not a list. */}
         <View style={StyleSheet.flatten([styles.barWrap, { paddingBottom: Math.max(insets.bottom, 12) }])} pointerEvents="box-none">
@@ -53,6 +55,7 @@ function TabButton({ icon, label, path, isFocused: _unused, ...props }: TabButto
 }
 
 const styles = StyleSheet.create({
+  slot: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0 },
   // The tab list lays its container out as a row, so centre along the row.
   barWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', justifyContent: 'center', paddingHorizontal: 16 },
   bar: {
