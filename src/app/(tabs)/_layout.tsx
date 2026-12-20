@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { usePathname } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { TabList, Tabs, TabSlot, TabTrigger, type TabTriggerSlotProps } from 'expo-router/ui';
 import { type ComponentProps, type Ref } from 'react';
 import { Pressable, StyleSheet, Text, View, type HostInstance } from 'react-native';
@@ -42,12 +42,22 @@ export default function TabsLayout() {
 
 type TabButtonProps = TabTriggerSlotProps & { icon: IconName; label: string; path: string; ref?: Ref<HostInstance> };
 
-function TabButton({ icon, label, path, isFocused: _unused, ...props }: TabButtonProps) {
-  // Worked out from the address, since the bar sits inside extra views.
+function TabButton({ icon, label, path, isFocused: _unused, onPress: _kitPress, ...props }: TabButtonProps) {
+  // The tab kit only wires up buttons placed directly in its tab list; ours sit inside the floating
+  // bar's views, so each button works out its own state from the address and goes to its own page.
   const isFocused = usePathname() === path;
+  const go = () => {
+    if (!isFocused) router.navigate(path as never);
+  };
   const color = isFocused ? Colors.primary : Colors.inkSoft;
   return (
-    <Pressable {...props} accessibilityLabel={label} style={StyleSheet.flatten([styles.tab, isFocused && styles.tabOn])}>
+    <Pressable
+      {...props}
+      onPress={go}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: isFocused }}
+      accessibilityLabel={label}
+      style={StyleSheet.flatten([styles.tab, isFocused && styles.tabOn])}>
       <Ionicons name={isFocused ? icon : (`${icon}-outline` as IconName)} size={22} color={color} />
       <Text style={[styles.tabText, { color }]}>{label}</Text>
     </Pressable>
