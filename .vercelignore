@@ -6,3 +6,6 @@ node_modules
 dist
 .expo
 .claude
+# The README's demo video and picture: not needed by the website.
+StoryMachine-Demo.mp4
+docs

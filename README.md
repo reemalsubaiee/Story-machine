@@ -1,23 +1,29 @@
 # Moonbeam ✦ bedtime stories
 
+**Try it:** [moonbeam-stories.vercel.app](https://moonbeam-stories.vercel.app)
+
+[![Moonbeam: an open storybook with a cartoon picture on the left page and the chapter on the right (click to watch the demo)](docs/demo.jpg)](StoryMachine-Demo.mp4)
+
+*Click the picture to watch the 15-second demo.*
+
 A choose-your-own-adventure **bedtime story** app for kids (ages 3–8) and their parents. Give Luma the owl a little spark (a character, a place, a feeling or a first line), typed or **said out loud**, and several AIs work together:
 
 - **The listener** ([Groq](https://groq.com), Whisper) turns a spoken idea into text. Hold the microphone button, describe the story you want, let go, and your words become the spark.
 - **The writer** (a free AI model on [OpenRouter](https://openrouter.ai)) writes a gentle 5-chapter story, one chapter at a time. Your child can be the hero. Each chapter ends with three choices, and the story gets calmer and sleepier until a cozy "goodnight" ending.
 - **Hero vs villain** (on by default): two different AI models take turns. The hero's storyteller writes chapters 1, 3 and 5; the villain's storyteller invents a cheeky, never-scary villain and writes chapters 2 and 4, each with its own hidden instructions. By the end, the villain becomes a friend.
 - **The illustrator** ([Higgsfield](https://higgsfield.ai), Z-Image Turbo, about $0.015 a picture) paints a picture for every chapter from a one-line prompt the writer adds, in one cozy 2D cartoon picture-book style with simple dot-eyed faces (`src/lib/art-style.ts`; the moving clips and the app's own artwork use it too). If Higgsfield can't paint, [Replicate](https://replicate.com) (FLUX Schnell) steps in; there is deliberately no free painter, because the free ones paint realistic, odd-looking faces. Every picture has a brush button to paint it again.
-- **The narrator** ([ElevenLabs](https://elevenlabs.io), eleven_v3) reads every chapter aloud in a warm, human voice when you tap **Read it to me**, including the choices ("the yellow button: …"), so children who can't read yet can still choose. The villain's chapters are read by a different, trickster voice. When ElevenLabs can't read (most often because the month's characters are used up), **Groq's Orpheus voice** reads instead (free, about 4–5 chapters a day), and after that the **device's own built-in voice** (free, no limits, more robotic), with a small note saying so.
+- **The narrator** ([ElevenLabs](https://elevenlabs.io), eleven_v3) reads every chapter aloud in a warm, human voice when you tap **Read it to me**, including the choices ("the yellow button: …"), so children who can't read yet can still choose. The villain's chapters are read by a different, trickster voice. When ElevenLabs can't read (most often because the month's characters are used up), **Groq's Orpheus voice** reads instead (free, about 4–5 chapters a day), and after that the **device's own built-in voice** (free, no limits, more robotic).
 - **The music**: the writer also names each chapter's mood (cozy, magical, adventurous, mysterious, silly or sleepy), and soft looping background music to match plays under the story, turning itself down while the narrator reads.
 - **Make it move** ([Higgsfield](https://higgsfield.ai), Kling 2.5 Turbo Standard, about $0.16 a clip): turns a chapter's picture into a 5-second moving clip with a still camera and small, gentle movements. It plays on an endless loop in place of the picture, fading softly back into the picture at the end of each pass so the loop never jumps.
 
-Built with Expo (React Native), so it runs on the web, tablets and phones.
+Built with Expo (React Native), so it runs on the web, tablets and phones, and hosted on [Vercel](https://vercel.com).
 
 ## Screens
 
 | Screen | What it does |
 | --- | --- |
 | **Welcome** (first visit) | Three pages that introduce Luma, then ask for the child's first name (optional) |
-| **Home** | "Hi, Emma!", a big *Create a new story* card, *Continue your story*, and four story ideas for tonight |
+| **Home** | "Hi, Emma!", a big *Create a new story* card, *Continue your story*, and four story ideas for tonight. On wide screens it uses two columns; every tab page scrolls inside the window, under a floating tab bar |
 | **Create** | Pick a spark type, **hold to talk** or type an idea (or *Surprise me*), choose whether the child stars in it and whether a villain joins |
 | **Story** | A real picture book: it opens on a cover ("Open the book"); on wide screens each chapter is a two-page spread (the picture edge to edge on the left, the words and choices on the right), on phones one page; pages turn in 3D around the spine, from a choice, the folded corners or the arrows. Choices and buttons are chunky candy buttons with sparkles. Also: Read it to me, Make it move, whose turn it was, the mood, music on/off, chapter dots. Parts in `src/components/book/` |
 | **Library** | Every story made on this device, finished or not, to read again |
@@ -83,6 +89,14 @@ App
 
    Then open http://localhost:8081. For phones, run `npm start` and scan the QR code with Expo Go. Hold-to-talk asks for the microphone the first time.
 
+## Hosting on Vercel
+
+The live site runs on Vercel, using Expo's server adapter:
+
+- `vercel.json` builds with `expo export -p web` and sends every request to `api/index.ts`, which runs the Expo Router server (the pages and the `src/app/api` routes).
+- The API keys are Vercel **environment variables** (marked sensitive), never in the code or the website files; `.vercelignore` keeps `.env` files from ever being uploaded.
+- The project is linked to this GitHub repository, so every push to `main` publishes a new version. `vercel deploy --prod` publishes the working folder directly.
+
 ## The app's own artwork
 
 Luma and the other pictures in `assets/images/art` were painted by Higgsfield in the same cartoon style with `scripts/make-art.mjs`. To repaint them all:
@@ -100,11 +114,12 @@ or just some: `node scripts/make-art.mjs --only=home-hero,welcome-2`.
 | `src/app/_layout.tsx` | Fonts, saved data, and the welcome-or-app switch |
 | `src/app/welcome.tsx` | The three welcome pages |
 | `src/app/(tabs)/` | Home, Create, Library and Profile, with the floating tab bar |
-| `src/app/story/[id].tsx` | The story reader |
+| `src/app/story/[id].tsx` | The story reader: the cover, spreads or single pages, and the 3D page turn |
+| `src/components/book/` | The storybook's pages (`pages.tsx`), candy buttons and sparkles (`candy.tsx`), paper, scalloped edges and folded corners (`paper.tsx`) |
 | `src/app/api/listen+api.ts` | The listener: Groq Whisper speech-to-text |
 | `src/app/api/story+api.ts` | The writers: hidden instructions (solo, hero, villain), OpenRouter call, model fallback, mood |
 | `src/app/api/picture+api.ts`, `src/lib/art-style.ts` | The illustrator (Higgsfield, then Replicate) and Moonbeam's one art style |
-| `src/app/api/speak+api.ts` | The narrator: ElevenLabs speech, streamed |
+| `src/app/api/speak+api.ts` | The narrator: ElevenLabs speech (streamed), with Groq Orpheus as the backup voice |
 | `src/app/api/video+api.ts` | The animator: Higgsfield picture-to-video |
 | `src/lib/use-spark-listener.ts`, `src/components/talk-button.tsx` | Hold-to-talk recording and its button |
 | `src/lib/narration.ts`, `src/lib/use-narrator.ts`, `src/lib/voices.ts` | What the narrator says for a page, the audio player, and the voices |
@@ -115,3 +130,5 @@ or just some: `node scripts/make-art.mjs --only=home-hero,welcome-2`.
 | `src/lib/api.ts` | The address of the server routes (the dev server's, on a phone) |
 | `src/components/` | Buttons, backgrounds, the chapter picture, story covers |
 | `src/constants/book.ts` | Colours, fonts and shapes of the Moonbeam look |
+| `api/index.ts`, `vercel.json`, `.vercelignore` | Hosting on Vercel |
+| `StoryMachine-Demo.mp4`, `docs/demo.jpg` | The demo video and its preview picture |
